@@ -476,6 +476,14 @@ export function Checkout({ levels, shift, active, onShiftClosed }: { levels: Rec
               dispatch({ type: 'clear' });
               if (cart.credit && left > 0) dispatch({ type: 'credit', credit: { ...cart.credit, balanceFils: left } });
               setDialog({ kind: 'receipt', receipt });
+              // Print the receipt (and open the drawer for cash) without holding up the next customer.
+              const printer = status.settings.printer;
+              if (printer.transport !== 'none') {
+                run('print.sale', { saleId: receipt.id, receipt: printer.autoPrint }, { quiet: true }).catch((e: unknown) => {
+                  const reason = (e as { shape?: { message?: string } }).shape?.message ?? '';
+                  toast(t('rcpt.printFailed', { reason }), 'error');
+                });
+              }
               run('pos.products', { categoryId, search: query }).then(setProducts, () => undefined);
               return true;
             } catch {

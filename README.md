@@ -38,7 +38,9 @@ Data is stored in `%APPDATA%/Clothing POS/data/` (`pos.db` plus `assets/`).
 - [x] Phase 3 — checkout: till with product grid and scanner, quick sale buttons, discounts and
       price changes with approvals, sold-by rep, split payments (cash, card, CliQ, e-wallet, store
       credit), hold/resume, returns and exchanges, cancel sale, shifts with X/Z reports and cash in/out
-- [ ] Phase 4 — printing
+- [x] Phase 4 — printing: receipts on 80/58 mm thermal printers (Windows driver, network IP, or
+      direct ESC/POS), Arabic printed as an image so it always shapes correctly, receipt designer
+      with live preview, cash drawer, reprints, return slips with store credit codes, X/Z reports, PDF
 - [ ] Phase 5 — reports & expenses
 - [ ] Phase 6 — discrepancy checks (stock counts moved into phase 2)
 - [ ] Phase 7 — backups

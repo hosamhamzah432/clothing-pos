@@ -10,12 +10,16 @@ import { SpecialCodesTab } from './SpecialCodesTab.tsx';
 import { SecurityTab } from './SecurityTab.tsx';
 import { ActivityTab } from './ActivityTab.tsx';
 import { SalesTab } from './SalesTab.tsx';
+import { PrinterTab } from './PrinterTab.tsx';
+import { ReceiptDesignTab } from './ReceiptDesignTab.tsx';
 
-type Tab = 'store' | 'sales' | 'appearance' | 'users' | 'permissions' | 'special' | 'security' | 'activity';
+type Tab = 'store' | 'sales' | 'printer' | 'receipt' | 'appearance' | 'users' | 'permissions' | 'special' | 'security' | 'activity';
 
 const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] }[] = [
   { id: 'store', label: 'settings.store', actions: ['settings.store'] },
   { id: 'sales', label: 'set.sales', actions: ['settings.store', 'settings.quick_buttons'] },
+  { id: 'printer', label: 'set.printer', actions: ['hardware.configure', 'hardware.test_print'] },
+  { id: 'receipt', label: 'rd.title', actions: ['settings.receipt'] },
   { id: 'appearance', label: 'settings.appearance', actions: ['settings.theme', 'settings.language'] },
   { id: 'users', label: 'settings.users', actions: ['user.manage'] },
   { id: 'permissions', label: 'settings.permissions', actions: ['permission.edit'] },
@@ -60,6 +64,8 @@ export function Settings() {
         <div className="settings-body">
           {current.id === 'store' && <StoreTab />}
           {current.id === 'sales' && <SalesTab />}
+          {current.id === 'printer' && <PrinterTab canConfigure={levels['hardware.configure'] === 'allowed' || levels['hardware.configure'] === 'approval'} canTest={levels['hardware.test_print'] !== undefined && levels['hardware.test_print'] !== 'denied'} />}
+          {current.id === 'receipt' && <ReceiptDesignTab />}
           {current.id === 'appearance' && <AppearanceTab />}
           {current.id === 'users' && <UsersTab />}
           {current.id === 'permissions' && <PermissionsTab />}

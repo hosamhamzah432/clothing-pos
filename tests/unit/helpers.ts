@@ -10,12 +10,24 @@ export function memoryDb(): Db {
   return db;
 }
 
+/** What the fake printer received, for tests to inspect. */
+export const printed: { html: string; settings: unknown; opts: { openDrawer: boolean } }[] = [];
+export const drawerPulses: number[] = [];
+
 export const fakePlatform: Platform = {
   version: 'test',
   readLogoDataUrl: () => null,
   chooseLogo: async () => 'data:image/png;base64,AAAA',
   removeLogo: () => {},
   printHtml: async () => true,
+  printers: async () => [{ name: 'Receipt printer', isDefault: true }],
+  printReceipt: async (html, settings, opts) => {
+    printed.push({ html, settings, opts });
+  },
+  openDrawer: async () => {
+    drawerPulses.push(Date.now());
+  },
+  savePdf: async () => '/tmp/receipt.pdf',
 };
 
 export const SETUP = {
@@ -27,7 +39,8 @@ export const SETUP = {
   adminCode: '1234',
 };
 
-export function clock(start = Date.UTC(2026, 11, 8, 9)) {
+/** A controllable clock that starts at the real time, so it agrees with times the database writes. */
+export function clock(start = Date.now()) {
   let t = start;
   return { now: () => t, advance: (ms: number) => (t += ms) };
 }

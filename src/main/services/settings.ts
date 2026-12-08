@@ -6,8 +6,9 @@ import { invalid } from './errors.ts';
 import { audit, type Actor } from './audit.ts';
 import { newSecret } from '../security/codes.ts';
 import { PAYMENT_METHODS, type PaymentMethod } from '../../shared/sales.ts';
+import { RECEIPT_BLOCK_TYPES, type ReceiptBlock } from '../../shared/receipt.ts';
 
-const PUBLIC_KEYS: readonly SettingsKey[] = ['store', 'appearance', 'region', 'security', 'sales'];
+const PUBLIC_KEYS: readonly SettingsKey[] = ['store', 'appearance', 'region', 'security', 'sales', 'printer', 'receipt'];
 const INTERNAL_PREFIX = '_';
 
 function read<T>(db: Db, key: string): T | undefined {
@@ -94,6 +95,44 @@ function validate<K extends SettingsKey>(key: K, value: AppSettings[K]): AppSett
       const methods = (Array.isArray(v.enabledMethods) ? v.enabledMethods : []).filter((m): m is PaymentMethod => PAYMENT_METHODS.includes(m));
       if (!methods.includes('cash')) methods.unshift('cash');
       return { returnDays, maxDiscountPct, taxRateBp, enabledMethods: [...new Set(methods)], allowNegativeStock: Boolean(v.allowNegativeStock) } as AppSettings[K];
+    }
+    case 'printer': {
+      const v = value as AppSettings['printer'];
+      if (!['none', 'driver', 'network', 'raw'].includes(v.transport)) throw invalid('Choose how the printer is connected.');
+      if (v.paperWidthMm !== 80 && v.paperWidthMm !== 58) throw invalid('Paper width must be 80 or 58 mm.');
+      const host = String(v.host ?? '').trim();
+      if (v.transport === 'network' && !/^[a-zA-Z0-9.-]{1,253}$/.test(host)) throw invalid('Enter the printer’s IP address, e.g. 192.168.1.50.');
+      const port = Number(v.port ?? 9100);
+      if (!Number.isInteger(port) || port < 1 || port > 65535) throw invalid('Port must be between 1 and 65535.');
+      const copies = Number(v.copies ?? 1);
+      if (!Number.isInteger(copies) || copies < 1 || copies > 5) throw invalid('Copies must be 1 to 5.');
+      return {
+        transport: v.transport, printerName: String(v.printerName ?? '').slice(0, 200), host, port,
+        paperWidthMm: v.paperWidthMm, autoPrint: Boolean(v.autoPrint), copies,
+        openDrawerOnCash: Boolean(v.openDrawerOnCash), cut: Boolean(v.cut),
+      } as AppSettings[K];
+    }
+    case 'receipt': {
+      const v = value as AppSettings['receipt'];
+      if (!['en', 'ar', 'both'].includes(v.language)) throw invalid('Choose the receipt language.');
+      const blocks = (Array.isArray(v.blocks) ? v.blocks : []).slice(0, 60).map((blk, i): ReceiptBlock => {
+        if (!RECEIPT_BLOCK_TYPES.includes(blk.type)) throw invalid('Unknown receipt block.');
+        return {
+          id: String(blk.id ?? `b${i}`).slice(0, 40),
+          type: blk.type,
+          show: Boolean(blk.show),
+          align: ['start', 'center', 'end'].includes(blk.align) ? blk.align : 'start',
+          size: ['s', 'm', 'l'].includes(blk.size) ? blk.size : 'm',
+          bold: Boolean(blk.bold),
+          ...(blk.textEn !== undefined ? { textEn: String(blk.textEn).slice(0, 300) } : {}),
+          ...(blk.textAr !== undefined ? { textAr: String(blk.textAr).slice(0, 300) } : {}),
+          ...(blk.detail !== undefined ? { detail: Boolean(blk.detail) } : {}),
+        };
+      });
+      if (!blocks.some((x) => x.type === 'items' && x.show) || !blocks.some((x) => x.type === 'totals' && x.show)) {
+        throw invalid('The receipt must show the items and the total.');
+      }
+      return { language: v.language, blocks } as AppSettings[K];
     }
     default:
       throw invalid('Unknown setting.');

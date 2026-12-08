@@ -169,6 +169,13 @@ export interface ApiMethods {
     args: WithApproval & { id: number | null; labelEn: string; labelAr: string; amountFils: number; categoryId: number | null; color: string; sortOrder: number; isActive: boolean };
     result: QuickButton[];
   };
+  // Printing
+  'print.printers': { args: void; result: { name: string; isDefault: boolean }[] };
+  'print.test': { args: WithApproval; result: { ok: true } };
+  'print.sale': { args: WithApproval & { saleId: number; receipt: boolean }; result: { printed: boolean; drawer: boolean } };
+  'print.salePdf': { args: WithApproval & { saleId: number }; result: { path: string | null } };
+  'print.refund': { args: { refundNo: number }; result: { ok: true } };
+  'print.shift': { args: WithApproval & { shiftId: number }; result: { ok: true } };
   'labels.print': { args: WithApproval & { html: string }; result: { printed: boolean } };
 }
 

@@ -15,7 +15,16 @@ export function ReturnDialog({ canRefund, canExchange, methods, onClose, onExcha
   onClose(): void;
   onExchangeCredit(credit: { code: string; balanceFils: number }): void;
 }) {
-  const { t, run, money, num, language } = useApp();
+  const { t, run, money, num, language, status, toast } = useApp();
+
+  const printSlip = async (refundNo: number) => {
+    try {
+      await run('print.refund', { refundNo });
+      toast(t('rcpt.printed'), 'success');
+    } catch {
+      /* shown as a toast */
+    }
+  };
   const [no, setNo] = useState('');
   const [sale, setSale] = useState<Receipt | null>(null);
   const [qty, setQty] = useState<Record<number, number>>({});
@@ -56,6 +65,7 @@ export function ReturnDialog({ canRefund, canExchange, methods, onClose, onExcha
       });
       setResult(r);
       if (mode === 'exchange' && r.creditCode) onExchangeCredit({ code: r.creditCode, balanceFils: r.totalFils });
+      if (status.settings.printer.transport !== 'none' && status.settings.printer.autoPrint) void printSlip(r.refundNo);
     } catch {
       /* shown as a toast */
     } finally {
@@ -78,6 +88,7 @@ export function ReturnDialog({ canRefund, canExchange, methods, onClose, onExcha
         <div className="change-banner">
           <span>{t('ret.done', { amount: money(result.totalFils) })} · {t(`pay.method.${result.method}` as MessageKey)}</span>
           {result.creditCode && <span className="mono">{t('rcpt.creditCode', { code: result.creditCode })}</span>}
+          {status.settings.printer.transport !== 'none' && <button type="button" className="btn btn-sm" onClick={() => void printSlip(result.refundNo)}>{t('ret.print')}</button>}
         </div>
       )}
 

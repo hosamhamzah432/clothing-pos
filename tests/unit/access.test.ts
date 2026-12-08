@@ -266,16 +266,16 @@ test('the activity log cannot be changed or deleted', async () => {
 
 test('codes are never stored or logged in readable form', async () => {
   const { db, api } = await withStaff();
-  const rows = db.all<Record<string, unknown>>('SELECT * FROM users');
-  for (const r of rows) {
-    assert.ok(!JSON.stringify(r).includes('"5555"'));
-    assert.ok(!String(r.code_lookup).includes('5555'));
+  // The stored forms are random-looking text, so look for the code as a whole value, not as digits inside them.
+  const plain = /(^|[^0-9a-zA-Z])(5555|1234|7777)([^0-9a-zA-Z]|$)/;
+  for (const r of db.all<Record<string, unknown>>('SELECT * FROM users')) {
+    assert.notEqual(r.code_lookup, '5555');
+    assert.ok(!['5555', '1234', '7777'].includes(String(r.code_hash)));
+    for (const [k, v] of Object.entries(r)) if (k !== 'code_lookup' && k !== 'code_hash') assert.ok(!plain.test(String(v)), `${k} holds a code`);
   }
   await ok(api.call('auth.login', { code: '1234' }));
-  const log = db.all<{ before_json: string | null; after_json: string | null }>('SELECT before_json, after_json FROM audit_log');
-  for (const l of log) {
-    assert.ok(!`${l.before_json}${l.after_json}`.includes('5555'));
-    assert.ok(!`${l.before_json}${l.after_json}`.includes('1234'));
+  for (const l of db.all<{ before_json: string | null; after_json: string | null }>('SELECT before_json, after_json FROM audit_log')) {
+    assert.ok(!plain.test(`${l.before_json} ${l.after_json}`), 'the activity log holds a code');
   }
 });
 

@@ -550,3 +550,25 @@ kbd { font: inherit; font-size: 0.72rem; padding: 0 0.3rem; border: 1px solid cu
 .page-keep { height: 100%; }
 .page-keep[hidden] { display: none; }
 .tag-credit { background: color-mix(in srgb, var(--success) 12%, var(--surface)); border-color: transparent; color: var(--success); }
+
+/* ---------- Printing (phase 4) ---------- */
+.choice-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.choice { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.75rem 0.9rem; border: 1px solid var(--line); border-radius: var(--radius); cursor: pointer; }
+.choice.on { border-color: var(--accent); background: var(--accent-soft); }
+.choice input { margin-top: 0.25rem; width: 18px; height: 18px; accent-color: var(--accent); }
+.designer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1.5rem; align-items: start; }
+.designer .panel { max-width: none; }
+.block-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.block-item { padding: 0.45rem 0.75rem; border-block-end: 1px solid var(--line); background: var(--surface); }
+.block-item:last-child { border-block-end: 0; }
+.block-item.off .block-name { color: var(--muted); }
+.block-row { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; min-height: 36px; }
+.block-row input[type='checkbox'] { width: 18px; height: 18px; accent-color: var(--accent); }
+.block-name { font-weight: 500; min-width: 9rem; }
+.block-text { margin: 0.4rem 0 0.2rem; padding-inline-start: 1.9rem; }
+.seg-sm button { min-height: 30px; padding: 0 0.55rem; font-size: var(--step--1); }
+.on-bold { border-color: var(--accent); background: var(--accent-soft); }
+.icon-btn:disabled { opacity: 0.3; }
+.receipt-preview-wrap { position: sticky; top: 1rem; display: flex; flex-direction: column; gap: 0.5rem; }
+.receipt-preview { height: calc(100vh - 170px); border: 0; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.12), 0 0 0 1px var(--line); border-radius: 2px; }
+@media (max-width: 1180px) { .designer { grid-template-columns: 1fr; } .receipt-preview-wrap { position: static; } }
