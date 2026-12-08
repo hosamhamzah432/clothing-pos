@@ -10,7 +10,7 @@ import { isSetupNeeded, runSetup } from './services/setup.ts';
 import { changeUserCode, createUser, listUsers, updateUser } from './services/users.ts';
 import { createRole, deleteRole, listRoles, renameRole, setLevel } from './services/roles.ts';
 import { listSpecialCodes, privacyPct, removeSpecialCode, saveSpecialCode } from './services/specialCodes.ts';
-import { listAudit } from './services/audit.ts';
+import { audit, listAudit } from './services/audit.ts';
 import {
   deleteSizePreset,
   findByBarcode,
@@ -30,6 +30,23 @@ import {
 import { adjustStock, listMovements, receiveStock } from './services/stock.ts';
 import { nextInternalBarcode } from './services/barcodes.ts';
 import { applyCount, cancelCount, getCount, listCounts, scanCount, setCounted, startCount } from './services/counts.ts';
+import { closeShift, currentShift, listShifts, openShift, recordCashMovement, requireOpenShift, shiftReport } from './services/shifts.ts';
+import {
+  analyseSale,
+  checkCredit,
+  completeSale,
+  createRefund,
+  getReceipt,
+  holdSale,
+  isPastReturnWindow,
+  listHeld,
+  listQuickButtons,
+  resumeHeld,
+  saveQuickButton,
+  voidSale,
+} from './services/sales.ts';
+import type { PosProduct, RecentSale } from '../shared/api.ts';
+import { randomUUID } from 'node:crypto';
 import { applyImport, exportItemsCsv, importChanges, previewImport } from './services/importExport.ts';
 
 /** Things only the Electron shell can do (file dialogs, disk), injected so the API stays testable. */
@@ -47,12 +64,15 @@ const SETTINGS_ACTION: Record<SettingsKey, ActionKey> = {
   appearance: 'settings.theme',
   region: 'settings.language',
   security: 'settings.store',
+  sales: 'settings.store',
 };
 
 type Handler<M extends ApiMethod> = (args: ApiArgs<M>) => ApiReturn<M> | Promise<ApiReturn<M>>;
 
 export class Api {
   private session: Session | null = null;
+  /** Approvals given at the till (e.g. for a discount), used when the sale is completed. */
+  private approvals = new Map<string, { sessionId: number; approverId: number; actions: Set<ActionKey>; expires: number }>();
   private lastActivity = 0;
   readonly auth: Auth;
   private readonly db: Db;
@@ -330,6 +350,136 @@ export class Api {
         return { ok: true as const };
       },
 
+      // ---------- Selling ----------
+      'shift.current': () => {
+        this.requireSession();
+        return { shift: currentShift(db_) };
+      },
+      'shift.open': (a) => {
+        const actor = this.guard('shift.open', a.approvalCode);
+        return { shift: openShift(db_, actor, a.openingCashFils) };
+      },
+      'shift.cash': (a) => {
+        const action: ActionKey =
+          a.kind === 'pay_in' ? 'cash.pay_in' : a.kind === 'pay_out' ? 'cash.pay_out' : a.kind === 'cash_back' ? 'cash.back' : 'cash.open_drawer_no_sale';
+        const actor = this.guard(action, a.approvalCode);
+        recordCashMovement(db_, actor, a.kind, Number(a.amountFils) || 0, a.reason);
+        return { ok: true as const };
+      },
+      'shift.report': (a) => {
+        this.guard('shift.x_report', a.approvalCode);
+        return shiftReport(db_, a.shiftId ? Number(a.shiftId) : requireOpenShift(db_).id);
+      },
+      'shift.close': (a) => {
+        const actor = this.guard('shift.close_z', a.approvalCode);
+        return closeShift(db_, actor, a.countedCashFils, a.note);
+      },
+      'shift.list': (a) => {
+        this.guard('shift.x_report', a.approvalCode);
+        return listShifts(db_);
+      },
+      'pos.products': (a) => {
+        this.sellAccess();
+        return posProducts(db_, a.categoryId ?? null, String(a.search ?? ''));
+      },
+      'pos.quickButtons': () => {
+        this.sellAccess();
+        return listQuickButtons(db_);
+      },
+      'sale.authorize': (a) => {
+        const s = this.requireSession();
+        const actions = (a.actions ?? []).filter(isActionKey);
+        let approverId: number | null = null;
+        for (const action of actions) {
+          const actor = guard(db_, this.auth, s, action, a.approvalCode);
+          if (actor.approverId) approverId = actor.approverId;
+        }
+        audit(db_, { userId: s.userId, approverId, mode: s.mode }, { action: 'sale.authorize', after: { actions, detail: String(a.detail ?? '').slice(0, 200) } });
+        if (!approverId) return { token: null };
+        const token = randomUUID();
+        this.approvals.set(token, { sessionId: s.id, approverId, actions: new Set(actions), expires: this.now() + 30 * 60_000 });
+        return { token };
+      },
+      'sale.complete': (a) => {
+        const s = this.requireSession();
+        const settings = getSettings(db_).sales;
+        const { needs } = analyseSale(db_, a.sale, settings);
+        const tokens = (a.tokens ?? []).map((t) => this.approvals.get(t)).filter((t) => t && t.sessionId === s.id && t.expires > this.now());
+        let approverId: number | null = null;
+        for (const action of needs) {
+          const level = sessionLevel(db_, s, action);
+          if (level === 'allowed') continue;
+          if (level === 'denied') throw new AppError('denied', 'You don’t have access to this.', { action });
+          const covered = tokens.find((t) => t!.actions.has(action));
+          if (covered) {
+            approverId = covered.approverId;
+            continue;
+          }
+          approverId = guard(db_, this.auth, s, action, a.approvalCode).approverId ?? approverId;
+        }
+        const saleId = completeSale(db_, { userId: s.userId, mode: s.mode, approverId }, a.sale, settings);
+        for (const t of a.tokens ?? []) this.approvals.delete(t);
+        return getReceipt(db_, { saleId }, settings.returnDays, this.now());
+      },
+      'sale.find': (a) => {
+        this.anyOf(['refund.create', 'exchange.create', 'sale.void_sale', 'sale.reprint_receipt']);
+        return getReceipt(db_, { receiptNo: Math.trunc(Number(a.receiptNo)) }, getSettings(db_).sales.returnDays, this.now());
+      },
+      'sale.recent': () => {
+        this.anyOf(['sale.void_sale', 'sale.reprint_receipt']);
+        const shift = currentShift(db_);
+        if (!shift) return [];
+        return db_
+          .all<{ id: number; receipt_no: number; created_at: string; total_fils: number; status: 'completed' | 'voided'; name: string; items_count: number }>(
+            'SELECT s.id, s.receipt_no, s.created_at, s.total_fils, s.status, u.name, s.items_count FROM sales s JOIN users u ON u.id = s.cashier_id WHERE s.shift_id = ? ORDER BY s.id DESC LIMIT 30',
+            shift.id,
+          )
+          .map((r): RecentSale => ({ id: r.id, receiptNo: r.receipt_no, createdAt: r.created_at, totalFils: r.total_fils, status: r.status, cashierName: r.name, itemsCount: r.items_count }));
+      },
+      'sale.void': (a) => {
+        const actor = this.guard('sale.void_sale', a.approvalCode);
+        voidSale(db_, actor, Number(a.saleId));
+        return getReceipt(db_, { saleId: Number(a.saleId) }, getSettings(db_).sales.returnDays, this.now());
+      },
+      'refund.create': (a) => {
+        const settings = getSettings(db_).sales;
+        let actor = this.guard(a.exchange ? 'exchange.create' : 'refund.create', a.approvalCode);
+        if (isPastReturnWindow(db_, Number(a.saleId), settings.returnDays, this.now())) {
+          actor = { ...actor, ...this.approverOf('refund.after_window', a.approvalCode) };
+        }
+        return createRefund(db_, actor, { saleId: Number(a.saleId), items: a.items, method: a.exchange ? 'credit' : a.method, reason: a.reason }, settings);
+      },
+      'credit.check': (a) => {
+        this.sellAccess();
+        return checkCredit(db_, String(a.code ?? ''));
+      },
+      'rep.identify': (a) => {
+        this.sellAccess();
+        return this.auth.identify(String(a.code ?? ''));
+      },
+      'held.list': () => {
+        this.sellAccess();
+        return listHeld(db_);
+      },
+      'held.hold': (a) => {
+        const actor = this.guard('sale.hold', a.approvalCode);
+        holdSale(db_, actor, a.label, a.cart);
+        return listHeld(db_);
+      },
+      'held.resume': (a) => {
+        this.guard('sale.hold', a.approvalCode);
+        return { cart: resumeHeld(db_, Number(a.id)) };
+      },
+      'qb.list': () => {
+        this.requireSession();
+        return listQuickButtons(db_, true);
+      },
+      'qb.save': (a) => {
+        const actor = this.guard('settings.quick_buttons', a.approvalCode);
+        saveQuickButton(db_, actor, a);
+        return listQuickButtons(db_, true);
+      },
+
       'labels.print': async (a) => {
         this.guard('barcode.print_labels', a.approvalCode);
         const html = String(a.html ?? '');
@@ -364,6 +514,19 @@ export class Api {
   private approverOf(action: ActionKey, approvalCode?: string | null): { approverId?: number | null } {
     const a = this.guard(action, approvalCode);
     return a.approverId ? { approverId: a.approverId } : {};
+  }
+
+  /** The till: anyone who may make sales. */
+  private sellAccess(): Session {
+    return this.anyOf(['sale.create']);
+  }
+
+  private anyOf(actions: ActionKey[]): Session {
+    const s = this.requireSession();
+    if (!actions.some((x) => sessionLevel(this.db, s, x) !== 'denied')) {
+      throw new AppError('denied', 'You don’t have access to this.', { action: actions[0] });
+    }
+    return s;
   }
 
   /** People who may start or apply counts may see them. Privacy view may not (it can't write). */
@@ -407,4 +570,39 @@ export class Api {
       return { ok: false, error: { code: 'internal', message: 'Something went wrong. The details were saved in the log.' } };
     }
   }
+}
+
+/** Items for the till's product grid, grouped by item with their sizes and colors. */
+function posProducts(db: Db, categoryId: number | null, search: string): PosProduct[] {
+  const where = ['p.is_active = 1', 'v.is_active = 1'];
+  const params: (string | number)[] = [];
+  if (categoryId) {
+    where.push('(p.category_id = ? OR p.category_id IN (SELECT id FROM categories WHERE parent_id = ?))');
+    params.push(categoryId, categoryId);
+  }
+  const q = search.trim().slice(0, 80);
+  if (q) {
+    const like = '%' + q.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
+    where.push("(v.barcode = ? OR p.name_en LIKE ? ESCAPE '\\' OR p.name_ar LIKE ? ESCAPE '\\' OR p.brand LIKE ? ESCAPE '\\')");
+    params.push(q, like, like, like);
+  }
+  const rows = db.all<{ product_id: number; category_id: number; name_en: string; name_ar: string; id: number; size: string; color: string; barcode: string; price_fils: number; qty_on_hand: number }>(
+    `SELECT p.id AS product_id, p.category_id, p.name_en, p.name_ar, v.id, v.size, v.color, v.barcode, v.price_fils, v.qty_on_hand
+       FROM products p JOIN product_variants v ON v.product_id = p.id
+      WHERE ${where.join(' AND ')}
+      ORDER BY p.name_en, p.id, v.id
+      LIMIT 1500`,
+    ...params,
+  );
+  const out: PosProduct[] = [];
+  for (const r of rows) {
+    let p = out[out.length - 1];
+    if (!p || p.productId !== r.product_id) {
+      if (out.length >= 120) break;
+      p = { productId: r.product_id, categoryId: r.category_id, nameEn: r.name_en, nameAr: r.name_ar, variants: [] };
+      out.push(p);
+    }
+    p.variants.push({ variantId: r.id, size: r.size, color: r.color, barcode: r.barcode, priceFils: r.price_fils, qtyOnHand: r.qty_on_hand });
+  }
+  return out;
 }

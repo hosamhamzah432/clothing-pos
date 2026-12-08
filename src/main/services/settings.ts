@@ -5,8 +5,9 @@ import { DEFAULT_SETTINGS } from '../../shared/types.ts';
 import { invalid } from './errors.ts';
 import { audit, type Actor } from './audit.ts';
 import { newSecret } from '../security/codes.ts';
+import { PAYMENT_METHODS, type PaymentMethod } from '../../shared/sales.ts';
 
-const PUBLIC_KEYS: readonly SettingsKey[] = ['store', 'appearance', 'region', 'security'];
+const PUBLIC_KEYS: readonly SettingsKey[] = ['store', 'appearance', 'region', 'security', 'sales'];
 const INTERNAL_PREFIX = '_';
 
 function read<T>(db: Db, key: string): T | undefined {
@@ -30,6 +31,7 @@ export function getSettings(db: Db): AppSettings {
     if (stored) Object.assign(out[key], stored);
   }
   out.region.currency = { ...DEFAULT_SETTINGS.region.currency, ...out.region.currency };
+  out.sales = { ...DEFAULT_SETTINGS.sales, ...out.sales };
   return out;
 }
 
@@ -80,6 +82,18 @@ function validate<K extends SettingsKey>(key: K, value: AppSettings[K]): AppSett
       const m = Number(v.idleLockMinutes);
       if (!Number.isInteger(m) || m < 0 || m > 240) throw invalid('Auto-lock must be 0–240 minutes (0 turns it off).');
       return { idleLockMinutes: m } as AppSettings[K];
+    }
+    case 'sales': {
+      const v = value as AppSettings['sales'];
+      const returnDays = Number(v.returnDays);
+      if (!Number.isInteger(returnDays) || returnDays < 0 || returnDays > 365) throw invalid('Return period must be 0–365 days.');
+      const maxDiscountPct = Number(v.maxDiscountPct);
+      if (!Number.isFinite(maxDiscountPct) || maxDiscountPct < 0 || maxDiscountPct > 100) throw invalid('Discount limit must be 0–100%.');
+      const taxRateBp = Number(v.taxRateBp);
+      if (!Number.isInteger(taxRateBp) || taxRateBp < 0 || taxRateBp > 5000) throw invalid('Tax rate must be 0–50%.');
+      const methods = (Array.isArray(v.enabledMethods) ? v.enabledMethods : []).filter((m): m is PaymentMethod => PAYMENT_METHODS.includes(m));
+      if (!methods.includes('cash')) methods.unshift('cash');
+      return { returnDays, maxDiscountPct, taxRateBp, enabledMethods: [...new Set(methods)], allowNegativeStock: Boolean(v.allowNegativeStock) } as AppSettings[K];
     }
     default:
       throw invalid('Unknown setting.');

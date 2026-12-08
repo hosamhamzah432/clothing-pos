@@ -1,5 +1,7 @@
 import type { CurrencyFormat, Digits } from './money.ts';
 import { DEFAULT_CURRENCY } from './money.ts';
+import type { SalesSettings } from './sales.ts';
+import { DEFAULT_SALES_SETTINGS } from './sales.ts';
 import type { ActionKey, Level } from './permissions.ts';
 
 export type Language = 'en' | 'ar';
@@ -50,6 +52,7 @@ export interface AppSettings {
   appearance: AppearanceSettings;
   region: RegionSettings;
   security: SecuritySettings;
+  sales: SalesSettings;
 }
 
 export type SettingsKey = keyof AppSettings;
@@ -59,6 +62,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   appearance: { themeId: 'selvedge', accent: null },
   region: { language: 'en', digits: 'western', currency: DEFAULT_CURRENCY },
   security: { idleLockMinutes: 5 },
+  sales: DEFAULT_SALES_SETTINGS,
 };
 
 export interface PrivacyConfig {
