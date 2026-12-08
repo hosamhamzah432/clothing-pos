@@ -9,7 +9,8 @@ import { Icon } from '../../components/Icon.tsx';
 import { ItemPicker } from './ItemPicker.tsx';
 import { localName, variantLabel } from './names.ts';
 
-type Format = 'sheet' | 'roll50' | 'roll40';
+export type LabelFormat = 'sheet' | 'roll50' | 'roll40';
+type Format = LabelFormat;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 

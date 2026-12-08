@@ -423,3 +423,27 @@ select.input { padding-inline-end: 2rem; }
 .scan-flash { font-weight: 600; padding: 0.6rem 0.9rem; border-radius: var(--radius-sm); max-width: 720px; }
 .scan-flash.ok { background: color-mix(in srgb, var(--success) 12%, var(--surface)); color: var(--success); }
 .scan-flash.bad { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }
+
+/* ---------- Barcode generator ---------- */
+.generator { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 1.25rem; align-items: start; }
+.generator .panel { max-width: none; }
+.gen-row { display: flex; align-items: flex-end; gap: 1rem; flex-wrap: wrap; }
+.gen-row .field:first-child { flex: 1; min-width: 220px; }
+.gen-submit { margin-block-end: 0; }
+.gen-side { position: sticky; top: 1rem; }
+.btn-block { width: 100%; }
+.label-preview { align-self: center; display: flex; flex-direction: column; background: #fff; color: #000; border-radius: 4px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--line); font-family: 'Segoe UI', Tahoma, Arial, sans-serif; }
+.label-sheet { width: 280px; height: 148px; padding: 8px 12px; }
+.label-roll50 { width: 250px; height: 150px; padding: 10px 15px; }
+.label-roll40 { width: 224px; height: 140px; padding: 7px 11px; }
+.lp-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lp-sub { font-size: 11px; min-height: 1em; }
+.lp-bars { flex: 1; min-height: 0; margin: 3px 0; direction: ltr; }
+.lp-bars svg { display: block; }
+.lp-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.lp-code { font-size: 10px; letter-spacing: 0.06em; direction: ltr; }
+.lp-price { font-size: 15px; font-weight: 700; white-space: nowrap; }
+.gen-list-head { display: flex; justify-content: space-between; align-items: baseline; }
+.gen-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; max-height: 280px; overflow: auto; }
+.gen-list li { display: grid; grid-template-columns: 1fr auto 4.5rem auto; gap: 0.5rem; align-items: center; padding: 0.35rem 0; border-block-end: 1px solid var(--line); }
+@media (max-width: 1180px) { .generator { grid-template-columns: 1fr; } .gen-side { position: static; } }

@@ -9,8 +9,9 @@ import { SuppliersTab } from './SuppliersTab.tsx';
 import { ImportExportTab } from './ImportExportTab.tsx';
 import { LabelsTab } from './LabelsTab.tsx';
 import { CountTab } from './CountTab.tsx';
+import { GeneratorTab } from './GeneratorTab.tsx';
 
-type Tab = 'items' | 'categories' | 'receive' | 'count' | 'suppliers' | 'io' | 'labels';
+type Tab = 'items' | 'categories' | 'receive' | 'count' | 'suppliers' | 'io' | 'labels' | 'generator';
 const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] | null }[] = [
   { id: 'items', label: 'inv.items', actions: null },
   { id: 'categories', label: 'inv.categories', actions: null },
@@ -18,6 +19,7 @@ const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] | null }[] = [
   { id: 'count', label: 'inv.count', actions: ['stock.count_start', 'stock.count_apply'] },
   { id: 'suppliers', label: 'inv.suppliers', actions: ['stock.receive'] },
   { id: 'labels', label: 'inv.labels', actions: ['barcode.print_labels'] },
+  { id: 'generator', label: 'inv.generator', actions: ['barcode.print_labels'] },
   { id: 'io', label: 'inv.importExport', actions: ['inventory.import', 'inventory.export'] },
 ];
 
@@ -57,6 +59,7 @@ export function Inventory() {
       {tab === 'count' && <CountTab canStart={can('stock.count_start')} />}
       {tab === 'suppliers' && <SuppliersTab />}
       {tab === 'labels' && <LabelsTab />}
+      {tab === 'generator' && <GeneratorTab canGenerate={can('product.create') || can('product.edit')} />}
       {tab === 'io' && <ImportExportTab canImport={can('inventory.import')} canExport={can('inventory.export')} />}
     </section>
   );

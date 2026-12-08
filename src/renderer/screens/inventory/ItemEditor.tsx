@@ -242,7 +242,7 @@ export function ItemEditor({ productId, categories, canArchive, onClose, onSaved
                 {t('inv.apply')}
               </button>
               <span className="toolbar-spacer" />
-              <button type="button" className="btn btn-sm" disabled={missing.length === 0} onClick={() => void generate(missing)}>{t('inv.generateMissing', { count: missing.length })}</button>
+              {missing.length > 0 && <button type="button" className="btn btn-sm" onClick={() => void generate(missing)}>{t('inv.generateMissing', { count: missing.length })}</button>}
               <button type="button" className="btn btn-sm" onClick={() => setRows([...rows, newRow('', '', bulkPrice, bulkCost)])}>{t('inv.addRow')}</button>
               <button type="button" className="btn btn-primary btn-sm" disabled={combos === 0} onClick={addCombos}>
                 <Icon name="plus" size={16} />
