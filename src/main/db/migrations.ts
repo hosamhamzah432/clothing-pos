@@ -382,6 +382,47 @@ export const MIGRATIONS: readonly string[] = [
   -- Sales made before printing existed count as already printed: any print of them is a copy.
   UPDATE sales SET print_count = 1;
   `,
+  // 6 — expenses (rent, salaries, bills…), kept apart from the till unless paid from it
+  `
+  CREATE TABLE expense_categories (
+    id INTEGER PRIMARY KEY,
+    name_en TEXT NOT NULL,
+    name_ar TEXT NOT NULL,
+    icon TEXT NOT NULL DEFAULT 'other',
+    active INTEGER NOT NULL DEFAULT 1,
+    sort_order INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE expenses (
+    id INTEGER PRIMARY KEY,
+    category_id INTEGER NOT NULL REFERENCES expense_categories(id),
+    amount_fils INTEGER NOT NULL CHECK (amount_fils > 0),
+    paid_on TEXT NOT NULL,
+    method TEXT NOT NULL CHECK (method IN ('till','cash','card','bank','cliq')),
+    payee TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    cash_movement_id INTEGER REFERENCES cash_movements(id),
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    approver_id INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT ${TS},
+    deleted_at TEXT,
+    deleted_by INTEGER REFERENCES users(id),
+    delete_reason TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX idx_expenses_paid_on ON expenses(paid_on);
+
+  INSERT INTO expense_categories (name_en, name_ar, icon, sort_order) VALUES
+    ('Rent', 'الإيجار', 'rent', 1),
+    ('Salaries', 'الرواتب', 'salary', 2),
+    ('Electricity & water', 'الكهرباء والماء', 'power', 3),
+    ('Phone & internet', 'الهاتف والإنترنت', 'phone', 4),
+    ('Bags & packaging', 'الأكياس والتغليف', 'bag', 5),
+    ('Repairs & upkeep', 'الصيانة', 'tools', 6),
+    ('Advertising', 'الإعلان', 'megaphone', 7),
+    ('Transport & delivery', 'النقل والتوصيل', 'truck', 8),
+    ('Taxes & fees', 'الضرائب والرسوم', 'receipt', 9),
+    ('Other', 'أخرى', 'other', 10);
+  `,
 ];
 
 export function migrate(db: Db): { from: number; to: number } {

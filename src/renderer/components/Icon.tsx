@@ -15,6 +15,19 @@ const PATHS: Record<string, string> = {
   image: 'M4 5h16v14H4zM4 15l4.5-4.5L13 15l2.5-2.5L20 17M15.5 9.5h.01',
   search: 'M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 5 5',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0',
+  chevronLeft: 'M14.5 6 8.5 12l6 6',
+  chevronRight: 'M9.5 6l6 6-6 6',
+  // Expense categories
+  x_rent: 'M4 11 12 4.5 20 11M6 9.5V20h12V9.5M10 20v-5h4v5',
+  x_salary: 'M3.5 7h17v10h-17zM12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM6.5 10v4M17.5 10v4',
+  x_power: 'M13 3 5.5 13.5H12L11 21l7.5-10.5H12L13 3Z',
+  x_phone: 'M7.5 3.5h9v17h-9zM11 17.5h2',
+  x_bag: 'M5.5 8h13l-1 12h-11l-1-12Zm3.5 0V6.5a3 3 0 0 1 6 0V8',
+  x_tools: 'M14.5 5.5a4 4 0 0 0 4.9 4.9l-8.8 8.8a2 2 0 0 1-2.8-2.8l8.8-8.8a4 4 0 0 0-2.1-2.1Z',
+  x_megaphone: 'M4 10v4h3l8 4.5v-13L7 10H4Zm3 4 1.5 5.5h2L9.5 14.6M18 9.5a3 3 0 0 1 0 5',
+  x_truck: 'M3 6.5h11v9H3zM14 9.5h3.5l3 3v3H14M7 18.5a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Zm10 0a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z',
+  x_receipt: 'M6 3.5h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4v-17ZM9 8h6M9 11.5h6M9 15h3.5',
+  x_other: 'M6 13.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Zm6 0a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Zm6 0a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z',
 };
 
 export function Icon({ name, size = 22 }: { name: keyof typeof PATHS | string; size?: number }) {

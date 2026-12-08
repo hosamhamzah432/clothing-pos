@@ -51,6 +51,24 @@ import { randomUUID } from 'node:crypto';
 import { scopeKey } from '../shared/sales.ts';
 import { buildReceiptHtml, type PrintSettings, type ReceiptDoc } from '../shared/receipt.ts';
 import { applyImport, exportItemsCsv, importChanges, previewImport } from './services/importExport.ts';
+import { checkRange, salesReport, scaleForPrivacy, stockValueReport } from './services/reports.ts';
+import { deleteExpense, listExpenseCategories, listExpenses, saveExpense, saveExpenseCategory } from './services/expenses.ts';
+import { buildXlsx, toCsv, type Cell, type Sheet } from './export/xlsx.ts';
+import {
+  cellValue,
+  formatRange,
+  salesReportPage,
+  salesTables,
+  stockReportPage,
+  stockTables,
+  tablesToCsvRows,
+  type DocContext,
+  type Table,
+} from '../shared/reportDoc.ts';
+import { dayOf } from '../shared/reports.ts';
+import { translate, hasKey } from '../renderer/i18n/i18n.ts';
+import { findTheme } from '../renderer/theme/themes.ts';
+import type { Language } from '../shared/types.ts';
 
 /** Things only the Electron shell can do (file dialogs, disk), injected so the API stays testable. */
 export interface Platform {
@@ -65,6 +83,10 @@ export interface Platform {
   printReceipt(html: string, settings: PrintSettings, opts: { openDrawer: boolean }): Promise<void>;
   openDrawer(settings: PrintSettings): Promise<void>;
   savePdf(html: string, paperWidthMm: 80 | 58, fileName: string): Promise<string | null>;
+  /** A4 report as PDF, through a Save dialog. */
+  saveReportPdf(html: string, fileName: string): Promise<string | null>;
+  /** Any other file, through a Save dialog. */
+  saveFile(data: Uint8Array, fileName: string, filter: { name: string; extensions: string[] }): Promise<string | null>;
 }
 
 const SETTINGS_ACTION: Record<SettingsKey, ActionKey> = {
@@ -555,6 +577,143 @@ export class Api {
         if (html.length > 5_000_000) throw invalid('Too many labels at once.');
         return { printed: await this.platform.printHtml(html) };
       },
+      'report.access': () => {
+        const s = this.requireSession();
+        return {
+          sales: sessionLevel(db_, s, 'report.view_sales_totals'),
+          profit: sessionLevel(db_, s, 'report.view_profit'),
+          byRep: sessionLevel(db_, s, 'report.view_by_rep'),
+          stock: sessionLevel(db_, s, 'report.view_inventory_value'),
+          export: sessionLevel(db_, s, 'report.export'),
+        };
+      },
+      'report.sales': (a) => this.buildSalesReport(a.range, a.approvalCode),
+      'report.stock': (a) => this.buildStockReport(a.approvalCode),
+      'report.export': async (a) => {
+        const actor = this.guard('report.export', a.approvalCode);
+        const language: Language = a.language === 'ar' ? 'ar' : 'en';
+        const settings = getSettings(db_);
+        const ctx = this.docContext(language);
+        // Paper is white: a dark theme's light accent would wash out, so those print in denim.
+        const theme = findTheme(settings.appearance.themeId);
+        const accent = settings.appearance.accent ?? (theme.dark ? '#23408E' : theme.tokens['--accent'] ?? '#23408E');
+        let title: string, period: string, tables: Table[], html: string, base: string;
+        if (a.kind === 'stock') {
+          const rep = this.buildStockReport(a.approvalCode);
+          title = ctx.t('rpt.stockValue');
+          period = ctx.printedAt;
+          tables = stockTables(rep, ctx);
+          html = stockReportPage(rep, ctx, accent);
+          base = `stock-value-${dayOf(new Date(this.now()))}`;
+        } else {
+          const rep = this.buildSalesReport(a.range, a.approvalCode);
+          title = ctx.t('rpt.title');
+          period = formatRange(rep.range, ctx);
+          tables = salesTables(rep, ctx);
+          html = salesReportPage(rep, ctx, accent);
+          base = rep.range.from === rep.range.to ? `sales-${rep.range.from}` : `sales-${rep.range.from}-to-${rep.range.to}`;
+        }
+        let path: string | null;
+        if (a.format === 'pdf') {
+          path = await this.platform.saveReportPdf(html, `${base}.pdf`);
+        } else if (a.format === 'xlsx') {
+          const bytes = buildXlsx(tablesToSheets(title, period, tables), { rtl: language === 'ar', moneyDecimals: settings.region.currency.decimals });
+          path = await this.platform.saveFile(bytes, `${base}.xlsx`, { name: 'Excel', extensions: ['xlsx'] });
+        } else if (a.format === 'csv') {
+          const csv = toCsv(tablesToCsvRows(title, period, tables));
+          path = await this.platform.saveFile(new TextEncoder().encode(csv), `${base}.csv`, { name: 'CSV', extensions: ['csv'] });
+        } else {
+          throw invalid('Unknown file type.');
+        }
+        if (path) audit(db_, actor, { action: 'report.export', entity: 'report', after: { kind: a.kind, format: a.format, range: a.range ?? null } });
+        return { path };
+      },
+      'expense.categories': () => {
+        this.expenseAccess();
+        return listExpenseCategories(db_);
+      },
+      'expense.saveCategory': (a) => {
+        const actor = this.guard('expense.manage_categories', a.approvalCode);
+        saveExpenseCategory(db_, actor, a);
+        return listExpenseCategories(db_);
+      },
+      'expense.list': (a) => {
+        const s = this.expenseViewAccess();
+        const rows = listExpenses(db_, a.from, a.to);
+        const out = { rows, totalFils: rows.reduce((t, e) => t + e.amountFils, 0), shiftOpen: currentShift(db_) !== null };
+        if (s.mode !== 'privacy') return out;
+        // Privacy view: amounts leave this process already scaled, like the reports.
+        const pct = privacyPct(db_);
+        const scale = (f: number) => Math.round((f * pct) / 100);
+        return { ...out, rows: rows.map((e) => ({ ...e, amountFils: scale(e.amountFils) })), totalFils: scale(out.totalFils) };
+      },
+      'expense.save': (a) => {
+        const e = a.expense;
+        let actor = this.guard(e?.id ? 'expense.edit' : 'expense.create', a.approvalCode);
+        // Cash from the till is a pay-out from the drawer too.
+        if (!e?.id && e?.method === 'till') actor = { ...actor, ...this.approverOfMerged(actor, 'cash.pay_out', a.approvalCode) };
+        return saveExpense(db_, actor, e, dayOf(new Date(this.now())));
+      },
+      'expense.delete': (a) => {
+        const actor = this.guard('expense.delete', a.approvalCode);
+        deleteExpense(db_, actor, Number(a.id), String(a.reason ?? ''));
+        return { ok: true as const };
+      },
+    };
+  }
+
+  private buildSalesReport(range: unknown, approvalCode?: string | null) {
+    const s = this.requireSession();
+    this.guard('report.view_sales_totals', approvalCode);
+    const r = checkRange(range);
+    const access = {
+      profit: sessionLevel(this.db, s, 'report.view_profit') === 'allowed',
+      byRep: sessionLevel(this.db, s, 'report.view_by_rep') === 'allowed',
+    };
+    const report = salesReport(this.db, r, access, getSettings(this.db).sales.taxRateBp);
+    return s.mode === 'privacy' ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+  }
+
+  private buildStockReport(approvalCode?: string | null) {
+    const s = this.requireSession();
+    this.guard('report.view_inventory_value', approvalCode);
+    const report = stockValueReport(this.db);
+    return s.mode === 'privacy' ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+  }
+
+  /** The list of expense types: anyone who may record an expense (even with approval) or see profit. */
+  private expenseAccess(): Session {
+    return this.anyOf(['expense.create', 'expense.edit', 'expense.delete', 'expense.manage_categories', 'report.view_profit']);
+  }
+
+  /** The expenses themselves (salaries, rent…): only people fully allowed to manage them or see profit. */
+  private expenseViewAccess(): Session {
+    const s = this.requireSession();
+    const keys: ActionKey[] = ['expense.edit', 'expense.delete', 'report.view_profit'];
+    if (!keys.some((k) => sessionLevel(this.db, s, k) === 'allowed')) {
+      throw new AppError('denied', 'You don’t have access to this.', { action: 'report.view_profit' });
+    }
+    return s;
+  }
+
+  /** A second permission in one request; keeps the first approver if this one needs none. */
+  private approverOfMerged(actor: { approverId?: number | null }, action: ActionKey, approvalCode?: string | null): { approverId?: number | null } {
+    const extra = this.approverOf(action, approvalCode);
+    return extra.approverId ? extra : actor.approverId ? { approverId: actor.approverId } : {};
+  }
+
+  private docContext(language: Language): DocContext {
+    const settings = getSettings(this.db);
+    const digits = settings.region.digits;
+    const t = (key: string, vars?: Record<string, string | number>) => (hasKey(key) ? translate(language, key, vars ?? {}, digits) : key);
+    const printedAt = new Intl.DateTimeFormat(language === 'ar' ? 'ar-JO-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(this.now()));
+    return {
+      t,
+      language,
+      digits,
+      currency: settings.region.currency,
+      storeName: language === 'ar' ? settings.store.nameAr || settings.store.name : settings.store.name || settings.store.nameAr,
+      printedAt: t('rpt.printedAt', { date: printedAt }),
     };
   }
 
@@ -713,4 +872,22 @@ function posProducts(db: Db, categoryId: number | null, search: string): PosProd
 
 function db_get(db: Db, saleId: number) {
   return db.get<{ print_count: number; cashier_id: number; created_at: string }>('SELECT print_count, cashier_id, created_at FROM sales WHERE id = ?', saleId);
+}
+
+/** Report tables as one Excel sheet each, with the report's title and period on top. */
+function tablesToSheets(title: string, period: string, tables: Table[]): Sheet[] {
+  return tables.map((tb) => {
+    const rows: Cell[][] = [[{ v: title, bold: true }], [period], [], tb.columns.map((c) => ({ v: c, bold: true }) as Cell)];
+    const toCell = (c: Table['rows'][number][number]): Cell => {
+      if (c && typeof c === 'object') {
+        if ('money' in c) return { v: c.money / 1000, fmt: 'money' };
+        if ('pct' in c) return { v: c.pct, fmt: 'pct' };
+        return { v: c.int, fmt: 'int' };
+      }
+      return cellValue(c);
+    };
+    for (const r of tb.rows) rows.push(r.map(toCell));
+    if (tb.total) rows.push(tb.total.map((c, i) => (i === 0 && typeof c === 'string' ? { v: c, bold: true } : toCell(c))));
+    return { name: tb.title, widths: tb.widths, rows };
+  });
 }

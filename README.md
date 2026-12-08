@@ -41,7 +41,9 @@ Data is stored in `%APPDATA%/Clothing POS/data/` (`pos.db` plus `assets/`).
 - [x] Phase 4 — printing: receipts on 80/58 mm thermal printers (Windows driver, network IP, or
       direct ESC/POS), Arabic printed as an image so it always shapes correctly, receipt designer
       with live preview, cash drawer, reprints, return slips with store credit codes, X/Z reports, PDF
-- [ ] Phase 5 — reports & expenses
+- [x] Phase 5 — reports & expenses: sales reports for any period (today to a year, or custom dates)
+  with profit, payment methods, staff, categories, best sellers and busy hours; stock value;
+  PDF, Excel and CSV downloads; expenses by type, paid from the till or elsewhere
 - [ ] Phase 6 — discrepancy checks (stock counts moved into phase 2)
 - [ ] Phase 7 — backups
 - [ ] Phase 8 — phone dashboard

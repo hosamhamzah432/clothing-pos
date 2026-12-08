@@ -84,6 +84,8 @@ export function formatMoney(
   if (negative) number = '-' + number;
   number = localizeDigits(number, opts.digits ?? 'western');
   if (opts.withSymbol === false) return number;
+  // In Arabic text a leading minus drifts to the far side of the number; a left-to-right mark keeps it in front.
+  if (negative && opts.language === 'ar') number = '\u200E' + number;
   const symbol = opts.language === 'ar' ? format.symbolAr : format.symbol;
   return format.symbolPosition === 'before' ? `${symbol} ${number}` : `${number} ${symbol}`;
 }

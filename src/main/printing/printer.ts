@@ -126,3 +126,23 @@ export async function saveReceiptPdf(parent: BrowserWindow | null, html: string,
     return result.filePath;
   });
 }
+
+/** An A4 report as a PDF, saved where the user chooses. The page sets its own size and margins. */
+export async function saveReportPdf(parent: BrowserWindow | null, html: string, fileName: string): Promise<string | null> {
+  return withPage(html, { widthPx: 794, zoom: 1, offscreen: false }, async (win) => {
+    await pageHeightCss(win);
+    const pdf = await win.webContents.printToPDF({
+      printBackground: true,
+      preferCSSPageSize: true,
+      displayHeaderFooter: true,
+      headerTemplate: '<span></span>',
+      footerTemplate:
+        '<div style="width:100%;font-size:8px;color:#6F788C;text-align:center;font-family:Segoe UI,Tahoma,sans-serif"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+    });
+    const options = { defaultPath: fileName, filters: [{ name: 'PDF', extensions: ['pdf'] }] };
+    const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return null;
+    fs.writeFileSync(result.filePath, pdf);
+    return result.filePath;
+  });
+}

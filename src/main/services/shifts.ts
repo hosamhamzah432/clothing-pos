@@ -42,11 +42,11 @@ export function openShift(db: Db, actor: Actor, openingCashFils: number): OpenSh
 
 export type CashKind = 'pay_in' | 'pay_out' | 'cash_back' | 'no_sale';
 
-export function recordCashMovement(db: Db, actor: Actor, kind: CashKind, amountFils: number, reason: string): void {
+export function recordCashMovement(db: Db, actor: Actor, kind: CashKind, amountFils: number, reason: string): number {
   if (!['pay_in', 'pay_out', 'cash_back', 'no_sale'].includes(kind)) throw invalid('Unknown cash action.');
   const amount = kind === 'no_sale' ? 0 : money(amountFils, 'Amount');
   if (kind !== 'no_sale' && amount === 0) throw invalid('Enter an amount.');
-  db.tx(() => {
+  return db.tx(() => {
     const shift = requireOpenShift(db);
     if (kind === 'pay_out' || kind === 'cash_back') {
       const report = shiftReport(db, shift.id);
@@ -62,6 +62,7 @@ export function recordCashMovement(db: Db, actor: Actor, kind: CashKind, amountF
       actor.approverId ?? null,
     );
     audit(db, actor, { action: `cash.${kind}`, entity: 'cash_movement', entityId: id, after: { amountFils: amount, reason } });
+    return Number(id);
   });
 }
 

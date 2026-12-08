@@ -167,9 +167,17 @@ All tables have `id` (integer PK), `created_at` and `updated_at` (UTC ISO). Name
 - **customers**: `name`, `phone`, `notes`
 
 ### Expenses
-- **expense_categories**: `name_en`, `name_ar`, `is_active`
-- **expenses**: `category_id`, `amount_fils`, `date`, `paid_from` (`drawer` | `bank`), `shift_id`, `notes`, `photo_path`, `user_id`, `recurring_rule_id`
-- **recurring_expenses**: `category_id`, `amount_fils`, `frequency`, `next_date`, `is_active`
+- **expense_categories**: `name_en`, `name_ar`, `icon`, `active`, `sort_order` (ten defaults: rent, salaries, bills…)
+- **expenses**: `category_id`, `amount_fils`, `paid_on` (local day), `method` (`till` | `cash` | `card` | `bank` | `cliq`),
+  `payee`, `note`, `cash_movement_id` (set when paid from the till: the same cash is a pay-out on the open shift),
+  `created_by`, `approver_id`, soft delete (`deleted_at`, `deleted_by`, `delete_reason`)
+
+### Reports
+- Computed on demand from sales, refunds, payments and expenses; nothing is stored. Days follow the shop's
+  local calendar; the database keeps UTC. In privacy view every figure is scaled in the main process before it
+  reaches the screen, and exports are blocked.
+- Exports (PDF on A4, Excel .xlsx written without libraries, CSV with a byte-order mark for Arabic) go through a
+  Save dialog and are logged.
 
 ### Printing, backups, audit
 - **receipt_templates**: `name`, `kind` (`sale` | `refund` | `shift`), `paper_width_mm`, `blocks_json`, `is_default`

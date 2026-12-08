@@ -95,6 +95,13 @@ export function AppearanceTab() {
               <option value="arabic">{t('appearance.digitsArabic')}</option>
             </select>
           </Field>
+          <Field label={t('appearance.weekStart')}>
+            <select className="input" value={region.weekStart ?? 6} onChange={(e) => setRegion({ ...region, weekStart: Number(e.target.value) as 0 | 1 | 6 })}>
+              <option value={6}>{t('appearance.saturday')}</option>
+              <option value={0}>{t('appearance.sunday')}</option>
+              <option value={1}>{t('appearance.monday')}</option>
+            </select>
+          </Field>
         </div>
         <h3 className="sub-heading">{t('appearance.currency')}</h3>
         <div className="grid-2">

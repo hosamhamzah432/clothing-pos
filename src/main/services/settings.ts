@@ -67,6 +67,8 @@ function validate<K extends SettingsKey>(key: K, value: AppSettings[K]): AppSett
       if (!c || ![0, 1, 2, 3].includes(c.decimals)) throw invalid('Decimal places must be 0 to 3.');
       if (!String(c.symbol).trim() || String(c.symbol).length > 6) throw invalid('Currency symbol is required.');
       if (c.symbolPosition !== 'before' && c.symbolPosition !== 'after') throw invalid('Unknown symbol position.');
+      const weekStart = v.weekStart === undefined ? 6 : Number(v.weekStart);
+      if (![0, 1, 6].includes(weekStart)) throw invalid('The week can start on Saturday, Sunday or Monday.');
       return {
         language: v.language,
         digits: v.digits,
@@ -76,6 +78,7 @@ function validate<K extends SettingsKey>(key: K, value: AppSettings[K]): AppSett
           symbolAr: String(c.symbolAr ?? c.symbol).trim().slice(0, 6),
           symbolPosition: c.symbolPosition,
         },
+        weekStart: weekStart as AppSettings['region']['weekStart'],
       } as AppSettings[K];
     }
     case 'security': {

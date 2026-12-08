@@ -5,6 +5,7 @@ import { DEFAULT_SALES_SETTINGS } from './sales.ts';
 import type { PrintSettings } from './receipt.ts';
 import { DEFAULT_PRINT_SETTINGS } from './receipt.ts';
 import type { ActionKey, Level } from './permissions.ts';
+import type { WeekStart } from './reports.ts';
 
 export type Language = 'en' | 'ar';
 export type SessionMode = 'normal' | 'privacy' | 'duress';
@@ -43,6 +44,8 @@ export interface RegionSettings {
   language: Language;
   digits: Digits;
   currency: CurrencyFormat;
+  /** First day of the week in reports: 6 Saturday, 0 Sunday, 1 Monday. */
+  weekStart: WeekStart;
 }
 
 export interface SecuritySettings {
@@ -66,7 +69,7 @@ export type SettingsKey = keyof AppSettings;
 export const DEFAULT_SETTINGS: AppSettings = {
   store: { name: '', nameAr: '', address: '', addressAr: '', phone: '', taxNumber: '' },
   appearance: { themeId: 'selvedge', accent: null },
-  region: { language: 'en', digits: 'western', currency: DEFAULT_CURRENCY },
+  region: { language: 'en', digits: 'western', currency: DEFAULT_CURRENCY, weekStart: 6 },
   security: { idleLockMinutes: 5 },
   sales: DEFAULT_SALES_SETTINGS,
   printer: (({ blocks: _b, language: _l, ...rest }) => rest)(DEFAULT_PRINT_SETTINGS),
