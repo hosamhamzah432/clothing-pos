@@ -273,3 +273,17 @@ test('a category with sub-categories cannot be moved inside another', async () =
   const r = await api.call('inv.saveCategory', { ...parent, parentId: other.find((c) => c.nameEn === 'Tops')!.id });
   assert.equal(!r.ok && r.error.code, 'invalid_input');
 });
+
+test('generated barcodes are valid, unique and not already used', async () => {
+  const { api, categoryId } = await store();
+  await ok(api.call('inv.saveProduct', { id: null, product: tee(categoryId) }));
+  const codes = await ok(api.call('inv.generateBarcodes', { count: 5 }));
+  assert.equal(new Set(codes).size, 5);
+  for (const c of codes) {
+    assert.ok(isValidEan13(c));
+    assert.equal(await ok(api.call('inv.findBarcode', { barcode: c })), null);
+  }
+  await ok(api.call('auth.login', { code: '5555' }));
+  const rep = await ok(api.call('inv.generateBarcodes', { count: 1 }));
+  assert.equal(rep.length, 1, 'reps may add items with approval, so they may generate barcodes');
+});

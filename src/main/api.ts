@@ -28,6 +28,8 @@ import {
   setProductActive,
 } from './services/catalog.ts';
 import { adjustStock, listMovements, receiveStock } from './services/stock.ts';
+import { nextInternalBarcode } from './services/barcodes.ts';
+import { applyCount, cancelCount, getCount, listCounts, scanCount, setCounted, startCount } from './services/counts.ts';
 import { applyImport, exportItemsCsv, importChanges, previewImport } from './services/importExport.ts';
 
 /** Things only the Electron shell can do (file dialogs, disk), injected so the API stays testable. */
@@ -237,6 +239,14 @@ export class Api {
         if (!product) throw new AppError('not_found', 'Item not found.');
         return { product, canSeeCost };
       },
+      'inv.generateBarcodes': (a) => {
+        const s = this.requireSession();
+        const can = (['product.create', 'product.edit'] as const).some((x) => sessionLevel(db_, s, x) !== 'denied');
+        if (!can) throw new AppError('denied', 'You don’t have access to this.', { action: 'product.create' });
+        const count = Math.trunc(Number(a.count));
+        if (!(count >= 1 && count <= 300)) throw invalid('Generate between 1 and 300 barcodes at a time.');
+        return db_.tx(() => Array.from({ length: count }, () => nextInternalBarcode(db_)));
+      },
       'inv.findBarcode': (a) => findByBarcode(db_, String(a.barcode ?? ''), this.canSeeCost()) ?? null,
       'inv.saveProduct': (a) => {
         const id = a.id ? Number(a.id) : null;
@@ -284,6 +294,42 @@ export class Api {
         if (changes.cost && canSeeCost) actor = { ...actor, ...this.approverOf('product.edit_cost', a.approvalCode) };
         return applyImport(db_, actor, csv, { keepCost: !canSeeCost });
       },
+      // ---------- Stock counts ----------
+      'count.list': () => {
+        this.countAccess();
+        return listCounts(db_, this.canSeeCost());
+      },
+      'count.get': (a) => {
+        const s = this.countAccess();
+        const canApply = sessionLevel(db_, s, 'stock.count_apply') !== 'denied';
+        const filter = !canApply && a.filter === 'differences' ? 'all' : a.filter;
+        return { ...getCount(db_, Number(a.id), { showCost: this.canSeeCost(), showExpected: canApply, filter }), canApply };
+      },
+      'count.start': (a) => {
+        const actor = this.guard('stock.count_start', a.approvalCode);
+        return { id: startCount(db_, actor, a) };
+      },
+      // Counting itself never asks for approval per scan: anyone who may take part in counts may scan.
+      'count.scan': (a) => {
+        const s = this.countAccess('stock.count_start');
+        return { variantId: scanCount(db_, { userId: s.userId, mode: s.mode }, Number(a.id), String(a.barcode ?? '')) };
+      },
+      'count.set': (a) => {
+        const s = this.countAccess('stock.count_start');
+        setCounted(db_, { userId: s.userId, mode: s.mode }, Number(a.id), Number(a.variantId), a.qty === null ? null : Number(a.qty));
+        return { ok: true as const };
+      },
+      'count.apply': (a) => {
+        const actor = this.guard('stock.count_apply', a.approvalCode);
+        applyCount(db_, actor, Number(a.id), { uncountedAsZero: Boolean(a.uncountedAsZero) });
+        return { ok: true as const };
+      },
+      'count.cancel': (a) => {
+        const actor = this.guard('stock.count_start', a.approvalCode);
+        cancelCount(db_, actor, Number(a.id));
+        return { ok: true as const };
+      },
+
       'labels.print': async (a) => {
         this.guard('barcode.print_labels', a.approvalCode);
         const html = String(a.html ?? '');
@@ -318,6 +364,16 @@ export class Api {
   private approverOf(action: ActionKey, approvalCode?: string | null): { approverId?: number | null } {
     const a = this.guard(action, approvalCode);
     return a.approverId ? { approverId: a.approverId } : {};
+  }
+
+  /** People who may start or apply counts may see them. Privacy view may not (it can't write). */
+  private countAccess(only?: ActionKey): Session {
+    const s = this.requireSession();
+    const actions: ActionKey[] = only ? [only] : ['stock.count_start', 'stock.count_apply'];
+    if (!actions.some((x) => sessionLevel(this.db, s, x) !== 'denied')) {
+      throw new AppError('denied', 'You don’t have access to this.', { action: actions[0] });
+    }
+    return s;
   }
 
   /** Cost prices are shown to people who can change them or see profit; never in privacy view. */

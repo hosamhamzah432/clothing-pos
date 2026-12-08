@@ -14,21 +14,28 @@ export function Modal({ title, onClose, children, footer, size = 'md' }: Props) 
   const { t } = useApp();
   const ref = useRef<HTMLDivElement>(null);
 
+  // The latest onClose, so the effects below run once per dialog rather than on every render.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  // Focus the first field once, when the dialog opens, and give focus back when it closes.
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>('input, select, button:not(.modal-close)')?.focus();
+    const first = ref.current?.querySelector<HTMLElement>('[autofocus], input, select, textarea, button:not(.modal-close)');
+    first?.focus();
+    return () => prev?.focus();
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') closeRef.current();
     };
     window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      prev?.focus();
-    };
-  }, [onClose]);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && closeRef.current()}>
       <div className={`modal modal-${size}`} role="dialog" aria-modal="true" aria-label={title} ref={ref}>
         <header className="modal-head">
           <h2>{title}</h2>

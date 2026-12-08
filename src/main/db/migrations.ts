@@ -197,6 +197,35 @@ export const MIGRATIONS: readonly string[] = [
   CREATE TRIGGER stock_movements_no_delete BEFORE DELETE ON stock_movements
   BEGIN SELECT RAISE(ABORT, 'stock_movements is append-only'); END;
   `,
+  // 3 — stock counts (inventory audits)
+  `
+  CREATE TABLE stock_counts (
+    id INTEGER PRIMARY KEY,
+    scope TEXT NOT NULL CHECK (scope IN ('full','category')),
+    category_id INTEGER REFERENCES categories(id),
+    status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','applied','cancelled')),
+    note TEXT NOT NULL DEFAULT '',
+    started_by INTEGER NOT NULL REFERENCES users(id),
+    started_at TEXT NOT NULL DEFAULT ${TS},
+    closed_by INTEGER REFERENCES users(id),
+    approver_id INTEGER REFERENCES users(id),
+    closed_at TEXT,
+    uncounted_as_zero INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE UNIQUE INDEX idx_one_open_count ON stock_counts(status) WHERE status = 'open';
+
+  CREATE TABLE stock_count_lines (
+    id INTEGER PRIMARY KEY,
+    count_id INTEGER NOT NULL REFERENCES stock_counts(id),
+    variant_id INTEGER NOT NULL REFERENCES product_variants(id),
+    expected_qty INTEGER NOT NULL,
+    counted_qty INTEGER,
+    unit_cost_fils INTEGER NOT NULL DEFAULT 0,
+    counted_at TEXT,
+    counted_by INTEGER REFERENCES users(id),
+    UNIQUE (count_id, variant_id)
+  );
+  `,
 ];
 
 export function migrate(db: Db): { from: number; to: number } {

@@ -49,6 +49,8 @@ export function ItemEditor({ productId, categories, canArchive, onClose, onSaved
   const [bulkCost, setBulkCost] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const rowsRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useEffect(() => {
     run('inv.suppliers', undefined).then(setSuppliers, () => setSuppliers([]));
@@ -63,11 +65,11 @@ export function ItemEditor({ productId, categories, canArchive, onClose, onSaved
           reorderLevel: String(v.reorderLevel), openingQty: '', qtyOnHand: v.qtyOnHand, isActive: v.isActive,
         })));
         setLoaded(true);
-      }, onClose);
+      }, () => closeRef.current());
     } else {
       run('inv.stock', { limit: 1 }).then((r) => setCanSeeCost(r.canSeeCost), () => undefined);
     }
-  }, [run, productId, onClose]);
+  }, [run, productId]);
 
   const preset = presets.find((p) => p.id === presetId);
   const colors = useMemo(() => colorsText.split(/[,،]/).map((c) => c.trim()).filter(Boolean), [colorsText]);
@@ -87,6 +89,17 @@ export function ItemEditor({ productId, categories, canArchive, onClose, onSaved
     // Bring the new rows into view so prices can be filled in straight away.
     window.setTimeout(() => rowsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 50);
   };
+
+  const generate = async (keys: string[]) => {
+    if (keys.length === 0) return;
+    try {
+      const codes = await run('inv.generateBarcodes', { count: keys.length });
+      setRows((rs) => rs.map((r) => (keys.includes(r.key) ? { ...r, barcode: codes[keys.indexOf(r.key)] } : r)));
+    } catch {
+      /* shown as a toast */
+    }
+  };
+  const missing = rows.filter((r) => !r.barcode).map((r) => r.key);
 
   const update = (key: string, patch: Partial<Row>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
 
@@ -229,6 +242,7 @@ export function ItemEditor({ productId, categories, canArchive, onClose, onSaved
                 {t('inv.apply')}
               </button>
               <span className="toolbar-spacer" />
+              <button type="button" className="btn btn-sm" disabled={missing.length === 0} onClick={() => void generate(missing)}>{t('inv.generateMissing', { count: missing.length })}</button>
               <button type="button" className="btn btn-sm" onClick={() => setRows([...rows, newRow('', '', bulkPrice, bulkCost)])}>{t('inv.addRow')}</button>
               <button type="button" className="btn btn-primary btn-sm" disabled={combos === 0} onClick={addCombos}>
                 <Icon name="plus" size={16} />
@@ -257,7 +271,12 @@ export function ItemEditor({ productId, categories, canArchive, onClose, onSaved
                     <tr key={r.key} className={r.isActive ? '' : 'row-dim'}>
                       <td><input className="input input-sm w-size" value={r.size} onChange={(e) => update(r.key, { size: e.target.value })} aria-label={t('inv.size')} /></td>
                       <td><input className="input input-sm w-color" value={r.color} onChange={(e) => update(r.key, { color: e.target.value })} aria-label={t('inv.color')} /></td>
-                      <td><input className="input input-sm mono w-barcode" dir="ltr" value={r.barcode} placeholder={t('inv.autoBarcode')} onChange={(e) => update(r.key, { barcode: e.target.value.trim() })} aria-label={t('inv.barcode')} /></td>
+                      <td>
+                        <span className="barcode-cell">
+                          <input className="input input-sm mono w-barcode" dir="ltr" value={r.barcode} placeholder={t('inv.autoBarcode')} onChange={(e) => update(r.key, { barcode: e.target.value.trim() })} aria-label={t('inv.barcode')} />
+                          {!r.barcode && <button type="button" className="link-btn" onClick={() => void generate([r.key])}>{t('inv.generate')}</button>}
+                        </span>
+                      </td>
                       <td><MoneyInput value={r.priceFils} onChange={(v) => update(r.key, { priceFils: v })} className="input input-sm w-money" ariaLabel={t('inv.price')} /></td>
                       {canSeeCost && <td><MoneyInput value={r.costFils} onChange={(v) => update(r.key, { costFils: v })} className="input input-sm w-money" ariaLabel={t('inv.cost')} /></td>}
                       <td><input className="input input-sm input-num" inputMode="numeric" value={r.reorderLevel} onChange={(e) => update(r.key, { reorderLevel: e.target.value.replace(/\D/g, '').slice(0, 5) })} aria-label={t('inv.reorder')} /></td>

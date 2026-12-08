@@ -34,11 +34,11 @@ Data is stored in `%APPDATA%/Clothing POS/data/` (`pos.db` plus `assets/`).
       approval codes, privacy-view and duress codes, activity log, English/Arabic, themes, logo
 - [x] Phase 2 — inventory: categories with 61 clothing icons, items with sizes and colors,
       in-store EAN-13 barcodes, receiving stock with average cost, stock adjustments and history,
-      suppliers, CSV import/export, barcode label printing
+      suppliers, CSV import/export, barcode label printing, barcode generation, stock counts (audits)
 - [ ] Phase 3 — checkout
 - [ ] Phase 4 — printing
 - [ ] Phase 5 — reports & expenses
-- [ ] Phase 6 — stock counts & discrepancy checks
+- [ ] Phase 6 — discrepancy checks (stock counts moved into phase 2)
 - [ ] Phase 7 — backups
 - [ ] Phase 8 — phone dashboard
 - [ ] Phase 9 — polish & installer

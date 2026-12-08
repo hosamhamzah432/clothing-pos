@@ -406,3 +406,20 @@ select.input { padding-inline-end: 2rem; }
 /* Dialog content scrolls as a whole; tables and lists inside keep their full height. */
 .modal-body { min-height: 0; }
 .modal-body > * { flex-shrink: 0; }
+.barcode-cell { display: inline-flex; align-items: center; gap: 0.5rem; }
+
+/* ---------- Stock count ---------- */
+.count-title { font-size: var(--step-2); }
+.stat-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
+.stat { display: flex; flex-direction: column; gap: 0.35rem; padding: 1rem 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+.stat-label { color: var(--muted); font-size: var(--step--1); font-weight: 500; }
+.stat-value { font-size: var(--step-2); font-weight: 600; font-variant-numeric: tabular-nums; }
+.meter { display: block; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.meter > span { display: block; height: 100%; background: var(--accent); transition: width 200ms; }
+.scan-box { display: flex; flex-direction: column; gap: 0.6rem; }
+.search-xl { max-width: 720px; }
+.search-xl .input { min-height: 60px; font-size: var(--step-1); padding-inline-start: 3rem; }
+.search-xl > svg { inset-inline-start: 1rem; }
+.scan-flash { font-weight: 600; padding: 0.6rem 0.9rem; border-radius: var(--radius-sm); max-width: 720px; }
+.scan-flash.ok { background: color-mix(in srgb, var(--success) 12%, var(--surface)); color: var(--success); }
+.scan-flash.bad { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }

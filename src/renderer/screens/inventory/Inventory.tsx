@@ -8,12 +8,14 @@ import { ReceiveTab } from './ReceiveTab.tsx';
 import { SuppliersTab } from './SuppliersTab.tsx';
 import { ImportExportTab } from './ImportExportTab.tsx';
 import { LabelsTab } from './LabelsTab.tsx';
+import { CountTab } from './CountTab.tsx';
 
-type Tab = 'items' | 'categories' | 'receive' | 'suppliers' | 'io' | 'labels';
+type Tab = 'items' | 'categories' | 'receive' | 'count' | 'suppliers' | 'io' | 'labels';
 const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] | null }[] = [
   { id: 'items', label: 'inv.items', actions: null },
   { id: 'categories', label: 'inv.categories', actions: null },
   { id: 'receive', label: 'inv.receive', actions: ['stock.receive'] },
+  { id: 'count', label: 'inv.count', actions: ['stock.count_start', 'stock.count_apply'] },
   { id: 'suppliers', label: 'inv.suppliers', actions: ['stock.receive'] },
   { id: 'labels', label: 'inv.labels', actions: ['barcode.print_labels'] },
   { id: 'io', label: 'inv.importExport', actions: ['inventory.import', 'inventory.export'] },
@@ -21,7 +23,7 @@ const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] | null }[] = [
 
 export const INVENTORY_ACTIONS: ActionKey[] = [
   'category.manage', 'product.create', 'product.edit', 'product.delete', 'stock.receive', 'stock.adjust',
-  'barcode.print_labels', 'inventory.import', 'inventory.export',
+  'barcode.print_labels', 'inventory.import', 'inventory.export', 'stock.count_start', 'stock.count_apply',
 ];
 
 export function Inventory() {
@@ -52,6 +54,7 @@ export function Inventory() {
       {tab === 'items' && <ItemsTab can={can} />}
       {tab === 'categories' && <CategoriesTab canManage={can('category.manage')} />}
       {tab === 'receive' && <ReceiveTab />}
+      {tab === 'count' && <CountTab canStart={can('stock.count_start')} />}
       {tab === 'suppliers' && <SuppliersTab />}
       {tab === 'labels' && <LabelsTab />}
       {tab === 'io' && <ImportExportTab canImport={can('inventory.import')} canExport={can('inventory.export')} />}
