@@ -1,6 +1,19 @@
 // The contract between the screen (renderer) and the main process.
 import type { ActionKey, Level } from './permissions.ts';
 import type {
+  AdjustReason,
+  Category,
+  ImportPreview,
+  Movement,
+  Product,
+  ProductInput,
+  ReceiveLine,
+  SizePreset,
+  StockRow,
+  Supplier,
+} from './inventory.ts';
+import type { CountLine, CountSummary } from './counts.ts';
+import type {
   AppSettings,
   AppStatus,
   AuditRow,
@@ -61,6 +74,48 @@ export interface ApiMethods {
   };
 
   'session.touch': { args: void; result: { session: Session | null } };
+
+  // Inventory
+  'inv.categories': { args: { includeArchived?: boolean }; result: Category[] };
+  'inv.saveCategory': {
+    args: WithApproval & { id: number | null; parentId: number | null; nameEn: string; nameAr: string; iconKey: string; color: string; sortOrder: number };
+    result: Category[];
+  };
+  'inv.setCategoryActive': { args: WithApproval & { id: number; active: boolean }; result: Category[] };
+  'inv.suppliers': { args: void; result: Supplier[] };
+  'inv.saveSupplier': { args: WithApproval & { id: number | null; name: string; phone: string; notes: string; isActive: boolean }; result: Supplier[] };
+  'inv.sizePresets': { args: void; result: SizePreset[] };
+  'inv.saveSizePreset': { args: WithApproval & { name: string; values: string[] }; result: SizePreset[] };
+  'inv.deleteSizePreset': { args: WithApproval & { id: string }; result: SizePreset[] };
+  'inv.stock': {
+    args: { search?: string; categoryId?: number | null; lowStock?: boolean; includeArchived?: boolean; limit?: number; offset?: number };
+    result: { rows: StockRow[]; total: number; canSeeCost: boolean };
+  };
+  'inv.product': { args: { id: number }; result: { product: Product; canSeeCost: boolean } };
+  'inv.generateBarcodes': { args: { count: number }; result: string[] };
+  'inv.findBarcode': { args: { barcode: string }; result: StockRow | null };
+  'inv.saveProduct': { args: WithApproval & { id: number | null; product: ProductInput }; result: { id: number } };
+  'inv.setProductActive': { args: WithApproval & { id: number; active: boolean }; result: { id: number } };
+  'inv.receive': {
+    args: WithApproval & { supplierId: number | null; reference: string; notes: string; lines: ReceiveLine[] };
+    result: { purchaseId: number };
+  };
+  'inv.adjust': {
+    args: WithApproval & { variantId: number; reason: AdjustReason; newQty?: number; qty?: number; note: string };
+    result: { qtyOnHand: number };
+  };
+  'inv.movements': { args: { variantId: number }; result: Movement[] };
+  'inv.exportCsv': { args: WithApproval; result: { csv: string } };
+  'inv.importPreview': { args: WithApproval & { csv: string }; result: ImportPreview };
+  'inv.importApply': { args: WithApproval & { csv: string }; result: ImportPreview };
+  'count.list': { args: void; result: CountSummary[] };
+  'count.get': { args: { id: number; filter: 'all' | 'uncounted' | 'differences' }; result: { summary: CountSummary; lines: CountLine[]; canApply: boolean } };
+  'count.start': { args: WithApproval & { scope: 'full' | 'category'; categoryId: number | null; note: string }; result: { id: number } };
+  'count.scan': { args: { id: number; barcode: string }; result: { variantId: number } };
+  'count.set': { args: { id: number; variantId: number; qty: number | null }; result: { ok: true } };
+  'count.apply': { args: WithApproval & { id: number; uncountedAsZero: boolean }; result: { ok: true } };
+  'count.cancel': { args: WithApproval & { id: number }; result: { ok: true } };
+  'labels.print': { args: WithApproval & { html: string }; result: { printed: boolean } };
 }
 
 export type ApiMethod = keyof ApiMethods;

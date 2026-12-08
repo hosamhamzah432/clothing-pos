@@ -9,6 +9,7 @@ const FILTERS: { prefix: string; label: MessageKey }[] = [
   { prefix: 'user.', label: 'activity.filterUsers' },
   { prefix: 'settings.', label: 'activity.filterSettings' },
   { prefix: 'permission.', label: 'activity.filterPermissions' },
+  { prefix: 'product.|stock.|category.|supplier.|inventory.|size_preset.', label: 'activity.filterInventory' },
 ];
 const PAGE = 50;
 

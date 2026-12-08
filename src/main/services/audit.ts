@@ -75,8 +75,10 @@ export function listAudit(db: Db, q: AuditQuery = {}): { rows: AuditRow[]; total
     params.push(q.userId, q.userId);
   }
   if (q.actionPrefix) {
-    where.push("a.action_key LIKE ? ESCAPE '\\'");
-    params.push(q.actionPrefix.replace(/[\\%_]/g, (c) => '\\' + c) + '%');
+    // Several prefixes can be given separated by "|", e.g. "product.|stock.".
+    const prefixes = q.actionPrefix.split('|').filter(Boolean).slice(0, 8);
+    where.push('(' + prefixes.map(() => "a.action_key LIKE ? ESCAPE '\\'").join(' OR ') + ')');
+    for (const p of prefixes) params.push(p.replace(/[\\%_]/g, (c) => '\\' + c) + '%');
   }
   const whereSql = where.length ? 'WHERE ' + where.join(' AND ') : '';
   const limit = Math.min(Math.max(q.limit ?? 100, 1), 500);
