@@ -3,7 +3,8 @@ import { useApp } from '../AppContext.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { callRaw } from '../api.ts';
 import { StoreMark } from './Login.tsx';
-import { ComingSoon } from './ComingSoon.tsx';
+import { Reports } from './reports/Reports.tsx';
+import { Expenses } from './expenses/Expenses.tsx';
 import { Settings } from './settings/Settings.tsx';
 import { Inventory } from './inventory/Inventory.tsx';
 import { Sell } from './sell/Sell.tsx';
@@ -51,8 +52,9 @@ function useIdleLock() {
 
 export function Shell() {
   const { t, status, setStatus, run, language, setLanguage } = useApp();
-  const [page, setPage] = useState<Page>('sell');
   const session = status.session!;
+  // Privacy view can only look at figures, so it opens on Reports.
+  const [page, setPage] = useState<Page>(session.mode === 'privacy' ? 'reports' : 'sell');
   useIdleLock();
 
   return (
@@ -91,8 +93,8 @@ export function Shell() {
           <Sell active={page === 'sell'} />
         </div>
         {page === 'inventory' && <Inventory />}
-        {page === 'reports' && <ComingSoon phase={5} textKey="soon.reports" />}
-        {page === 'expenses' && <ComingSoon phase={5} textKey="soon.expenses" />}
+        {page === 'reports' && <Reports />}
+        {page === 'expenses' && <Expenses />}
         {page === 'settings' && <Settings />}
       </div>
     </div>

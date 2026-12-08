@@ -17,6 +17,8 @@ interface AppContextValue {
   t(key: MessageKey, vars?: Record<string, string | number>): string;
   /** Formats fils for display. In privacy view the amount shown is scaled; stored data never is. */
   money(fils: number): string;
+  /** Formats fils exactly as given: for figures the main process has already scaled (reports). */
+  moneyExact(fils: number): string;
   num(n: number | string): string;
   /** Calls the main process. Asks for an approval code when needed. Shows errors as toasts. */
   run<M extends ApiMethod>(method: M, args: ApiArgs<M>, opts?: { quiet?: boolean }): Promise<ApiReturn<M>>;
@@ -144,6 +146,7 @@ export function AppProvider({ initial, children }: { initial: AppStatus; childre
         const shown = pct === 100 ? fils : Math.round((fils * pct) / 100);
         return formatMoney(shown, status.settings.region.currency, { language, digits });
       },
+      moneyExact: (fils) => formatMoney(fils, status.settings.region.currency, { language, digits }),
       num: (n) => localizeDigits(String(n), digits),
       run,
       toast,

@@ -13,6 +13,7 @@ import type {
   Supplier,
 } from './inventory.ts';
 import type { CountLine, CountSummary } from './counts.ts';
+import type { DateRange, Expense, ExpenseCategory, ExpenseInput, SalesReport, StockValueReport } from './reports.ts';
 import type { ApprovalScope, HeldSale, QuickButton, Receipt, RefundMethod, RefundResult, SaleInput, ShiftReport } from './sales.ts';
 
 export interface OpenShiftInfo {
@@ -177,6 +178,29 @@ export interface ApiMethods {
   'print.refund': { args: { refundNo: number }; result: { ok: true } };
   'print.shift': { args: WithApproval & { shiftId: number }; result: { ok: true } };
   'labels.print': { args: WithApproval & { html: string }; result: { printed: boolean } };
+  // Reports
+  'report.access': { args: void; result: ReportAccessInfo };
+  'report.sales': { args: WithApproval & { range: DateRange }; result: SalesReport };
+  'report.stock': { args: WithApproval; result: StockValueReport };
+  'report.export': {
+    args: WithApproval & { kind: 'sales' | 'stock'; format: 'pdf' | 'xlsx' | 'csv'; range?: DateRange; language: Language };
+    result: { path: string | null };
+  };
+  // Expenses
+  'expense.categories': { args: void; result: ExpenseCategory[] };
+  'expense.saveCategory': { args: WithApproval & { id?: number; nameEn: string; nameAr: string; icon: string; active?: boolean }; result: ExpenseCategory[] };
+  'expense.list': { args: { from: string; to: string }; result: { rows: Expense[]; totalFils: number; shiftOpen: boolean } };
+  'expense.save': { args: WithApproval & { expense: ExpenseInput }; result: Expense };
+  'expense.delete': { args: WithApproval & { id: number; reason: string }; result: { ok: true } };
+}
+
+/** What the signed-in person may see on the Reports screen. */
+export interface ReportAccessInfo {
+  sales: Level;
+  profit: Level;
+  byRep: Level;
+  stock: Level;
+  export: Level;
 }
 
 export type ApiMethod = keyof ApiMethods;

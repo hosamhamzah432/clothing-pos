@@ -13,6 +13,8 @@ export function memoryDb(): Db {
 /** What the fake printer received, for tests to inspect. */
 export const printed: { html: string; settings: unknown; opts: { openDrawer: boolean } }[] = [];
 export const drawerPulses: number[] = [];
+/** Files the fake Save dialog received. */
+export const saved: { fileName: string; data: string | Uint8Array }[] = [];
 
 export const fakePlatform: Platform = {
   version: 'test',
@@ -28,6 +30,14 @@ export const fakePlatform: Platform = {
     drawerPulses.push(Date.now());
   },
   savePdf: async () => '/tmp/receipt.pdf',
+  saveReportPdf: async (html, fileName) => {
+    saved.push({ fileName, data: html });
+    return `/tmp/${fileName}`;
+  },
+  saveFile: async (data, fileName) => {
+    saved.push({ fileName, data });
+    return `/tmp/${fileName}`;
+  },
 };
 
 export const SETUP = {
