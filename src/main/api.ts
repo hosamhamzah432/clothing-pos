@@ -511,17 +511,14 @@ export class Api {
         return { ok: true as const };
       },
       'print.sale': async (a) => {
-        const s = this.requireSession();
         const saleId = Number(a.saleId);
-        const sale = db_.get<{ print_count: number; cashier_id: number; status: string; has_cash: number }>(
-          `SELECT print_count, cashier_id, status, EXISTS (SELECT 1 FROM payments p WHERE p.sale_id = sales.id AND p.method = 'cash') AS has_cash FROM sales WHERE id = ?`,
-          saleId,
-        );
-        if (!sale) throw new AppError('not_found', 'Sale not found.');
-        // The receipt for a sale just made is free; any later copy is a reprint.
-        const first = sale.print_count === 0 && sale.cashier_id === s.userId;
+        const first = this.isFirstPrint(saleId);
         if (!first) this.guard('sale.reprint_receipt', a.approvalCode);
         const settings = getSettings(db_);
+        const sale = db_.get<{ status: string; has_cash: number }>(
+          `SELECT status, EXISTS (SELECT 1 FROM payments p WHERE p.sale_id = sales.id AND p.method = 'cash') AS has_cash FROM sales WHERE id = ?`,
+          saleId,
+        )!;
         const drawer = first && sale.has_cash === 1 && settings.printer.openDrawerOnCash && sale.status === 'completed';
         db_.run('UPDATE sales SET print_count = print_count + 1 WHERE id = ?', saleId);
         if (!a.receipt) {
@@ -533,9 +530,11 @@ export class Api {
         return { printed: true, drawer };
       },
       'print.salePdf': async (a) => {
-        this.anyOf(['sale.reprint_receipt', 'sale.create']);
-        const receipt = getReceipt(db_, { saleId: Number(a.saleId) }, getSettings(db_).sales.returnDays, this.now());
-        const html = this.receiptHtml({ kind: 'sale', receipt });
+        const saleId = Number(a.saleId);
+        const first = this.isFirstPrint(saleId, true);
+        if (!first) this.guard('sale.reprint_receipt', a.approvalCode);
+        const receipt = getReceipt(db_, { saleId }, getSettings(db_).sales.returnDays, this.now());
+        const html = this.receiptHtml({ kind: 'sale', receipt, copy: !first });
         return { path: await this.platform.savePdf(html, this.printSettings().paperWidthMm, `receipt-${receipt.receiptNo}.pdf`) };
       },
       'print.refund': async (a) => {
@@ -584,6 +583,18 @@ export class Api {
   private approverOf(action: ActionKey, approvalCode?: string | null): { approverId?: number | null } {
     const a = this.guard(action, approvalCode);
     return a.approverId ? { approverId: a.approverId } : {};
+  }
+
+  /**
+   * The receipt for a sale is free (no reprint permission, drawer may open) only right after it was
+   * made, by the person who made it, from a session that can sell. Anything else is a copy.
+   */
+  private isFirstPrint(saleId: number, allowPrinted = false): boolean {
+    const s = this.sellAccess();
+    const sale = db_get(this.db, saleId);
+    if (!sale) throw new AppError('not_found', 'Sale not found.');
+    const recent = this.now() - Date.parse(sale.created_at) < 5 * 60_000;
+    return (allowPrinted || sale.print_count === 0) && sale.cashier_id === s.userId && recent;
   }
 
   private printSettings(): PrintSettings {
@@ -697,4 +708,8 @@ function posProducts(db: Db, categoryId: number | null, search: string): PosProd
     p.variants.push({ variantId: r.id, size: r.size, color: r.color, barcode: r.barcode, priceFils: r.price_fils, qtyOnHand: r.qty_on_hand });
   }
   return out;
+}
+
+function db_get(db: Db, saleId: number) {
+  return db.get<{ print_count: number; cashier_id: number; created_at: string }>('SELECT print_count, cashier_id, created_at FROM sales WHERE id = ?', saleId);
 }

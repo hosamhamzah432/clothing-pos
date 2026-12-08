@@ -103,7 +103,11 @@ export async function openCashDrawer(s: PrintSettings): Promise<void> {
 export async function listPrinters(win: BrowserWindow | null): Promise<{ name: string; isDefault: boolean }[]> {
   if (!win) return [];
   const printers = await win.webContents.getPrintersAsync();
-  return printers.map((p) => ({ name: p.name, isDefault: Boolean((p as { isDefault?: boolean }).isDefault) }));
+  // Newer Electron versions report the default printer in options['is-default'].
+  return printers.map((p) => {
+    const info = p as unknown as { isDefault?: boolean; options?: Record<string, string> };
+    return { name: p.name, isDefault: Boolean(info.isDefault) || info.options?.['is-default'] === 'true' };
+  });
 }
 
 export async function saveReceiptPdf(parent: BrowserWindow | null, html: string, paperWidthMm: 80 | 58, fileName: string): Promise<string | null> {
@@ -112,7 +116,7 @@ export async function saveReceiptPdf(parent: BrowserWindow | null, html: string,
     const heightIn = (await pageHeightCss(win)) / 96 + 0.3;
     const pdf = await win.webContents.printToPDF({
       printBackground: true,
-      margins: { marginType: 'none' },
+      margins: { top: 0, bottom: 0, left: 0, right: 0 },
       pageSize: { width: paperWidthMm / 25.4, height: Math.max(heightIn, 2) },
     });
     const options = { defaultPath: fileName, filters: [{ name: 'PDF', extensions: ['pdf'] }] };

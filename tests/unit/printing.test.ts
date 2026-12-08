@@ -129,6 +129,25 @@ test('the first receipt is free and opens the drawer for cash; copies are reprin
   assert.equal(!rep.ok && rep.error.code, 'approval_required', 'someone else’s receipt is a reprint');
 });
 
+test('old sales are always copies; privacy view cannot print sales', async () => {
+  const { api, sale, clock } = await storeWithSale();
+  const r = await sale();
+  clock.advance(6 * 60_000);
+  await ok(api.call('auth.login', { code: '1234' }));
+  printed.length = 0;
+  drawerPulses.length = 0;
+  const later = await ok(api.call('print.sale', { saleId: r.id, receipt: false }));
+  assert.equal(later.drawer, false, 'an old sale never opens the drawer');
+  await ok(api.call('print.sale', { saleId: r.id, receipt: true }));
+  assert.ok(printed[0].html.includes('(نسخة)'));
+  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
+  await ok(api.call('auth.login', { code: '2468' }));
+  const p = await api.call('print.sale', { saleId: r.id, receipt: true });
+  assert.equal(!p.ok && p.error.code, 'denied');
+  const pdf = await api.call('print.salePdf', { saleId: r.id });
+  assert.equal(!pdf.ok && pdf.error.code, 'denied');
+});
+
 test('no receipt: only the drawer opens; cash in opens the drawer', async () => {
   const { api, sale } = await storeWithSale();
   drawerPulses.length = 0;

@@ -379,6 +379,8 @@ export const MIGRATIONS: readonly string[] = [
   // 5 — printing: how many times each receipt was printed (reprints need permission)
   `
   ALTER TABLE sales ADD COLUMN print_count INTEGER NOT NULL DEFAULT 0;
+  -- Sales made before printing existed count as already printed: any print of them is a copy.
+  UPDATE sales SET print_count = 1;
   `,
 ];
 
