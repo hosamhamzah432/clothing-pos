@@ -8,14 +8,25 @@ import type { CountLine, CountSummary } from '../../shared/counts.ts';
 
 export type { CountLine, CountSummary };
 
-// A stock count freezes the expected quantity of every size/color in scope when it starts.
-// Staff then count what is on the shelves. Applying the count corrects stock by
-// (counted − expected), so sales made while counting are not lost.
+// A stock count lists every size/color in scope. The expected quantity of each one is taken
+// again the moment it is first counted, so sales or deliveries before that moment are already
+// in it, and those after it are kept on top. Applying corrects stock by (counted − expected).
 
 function openCount(db: Db, id: number): void {
   const c = db.get<{ status: string }>('SELECT status FROM stock_counts WHERE id = ?', id);
   if (!c) throw new AppError('not_found', 'Stock count not found.');
   if (c.status !== 'open') throw new AppError('conflict', 'This stock count is already closed.');
+}
+
+/** The first time a line is counted, its expected quantity becomes the stock at that moment. */
+function snapshotOnFirstCount(db: Db, countId: number, variantId: number): void {
+  db.run(
+    `UPDATE stock_count_lines SET expected_qty = (SELECT qty_on_hand FROM product_variants WHERE id = ?)
+      WHERE count_id = ? AND variant_id = ? AND counted_qty IS NULL`,
+    variantId,
+    countId,
+    variantId,
+  );
 }
 
 export function startCount(db: Db, actor: Actor, input: { scope: 'full' | 'category'; categoryId: number | null; note: string }): number {
@@ -60,6 +71,7 @@ export function scanCount(db: Db, actor: Actor, countId: number, barcode: string
       code,
     );
     if (!line) throw new AppError('not_found', `Barcode ${code} is not part of this count.`);
+    snapshotOnFirstCount(db, countId, line.variant_id);
     db.run(
       `UPDATE stock_count_lines SET counted_qty = COALESCE(counted_qty, 0) + 1, counted_at = ${NOW_SQL}, counted_by = ? WHERE count_id = ? AND variant_id = ?`,
       actor.userId,
@@ -75,6 +87,7 @@ export function setCounted(db: Db, actor: Actor, countId: number, variantId: num
   if (qty !== null && (!Number.isSafeInteger(qty) || qty < 0 || qty > 1_000_000)) throw invalid('Counted quantity must be a whole number, 0 or more.');
   db.tx(() => {
     openCount(db, countId);
+    if (qty !== null) snapshotOnFirstCount(db, countId, variantId);
     const r = db.run(
       `UPDATE stock_count_lines SET counted_qty = ?, counted_at = ${NOW_SQL}, counted_by = ? WHERE count_id = ? AND variant_id = ?`,
       qty,
@@ -95,10 +108,16 @@ export function applyCount(db: Db, actor: Actor, countId: number, opts: { uncoun
     );
     let changed = 0;
     for (const l of lines) {
-      const counted = l.counted_qty ?? (opts.uncountedAsZero ? 0 : null);
-      if (counted === null) continue;
-      if (l.counted_qty === null) db.run('UPDATE stock_count_lines SET counted_qty = 0 WHERE count_id = ? AND variant_id = ?', countId, l.variant_id);
-      const delta = counted - l.expected_qty;
+      let expected = l.expected_qty;
+      if (l.counted_qty === null) {
+        if (!opts.uncountedAsZero) continue;
+        // Not found on the shelves: whatever the system holds now goes to zero.
+        snapshotOnFirstCount(db, countId, l.variant_id);
+        db.run('UPDATE stock_count_lines SET counted_qty = 0 WHERE count_id = ? AND variant_id = ?', countId, l.variant_id);
+        expected = db.get<{ e: number }>('SELECT expected_qty AS e FROM stock_count_lines WHERE count_id = ? AND variant_id = ?', countId, l.variant_id)!.e;
+      }
+      const counted = l.counted_qty ?? 0;
+      const delta = counted - expected;
       if (delta === 0) continue;
       applyMovement(db, actor, { variantId: l.variant_id, qtyChange: delta, reason: 'count', refType: 'stock_count', refId: countId, unitCostFils: l.unit_cost_fils });
       changed++;
@@ -152,8 +171,20 @@ function toSummary(r: SummaryRow, showCost: boolean): CountSummary {
   };
 }
 
-export function listCounts(db: Db, showCost: boolean): CountSummary[] {
-  return db.all<SummaryRow>(`${SUMMARY_SQL} GROUP BY c.id ORDER BY c.id DESC LIMIT 100`).map((r) => toSummary(r, showCost));
+export function listCounts(db: Db, showCost: boolean, showOpenVariance: boolean): CountSummary[] {
+  return db.all<SummaryRow>(`${SUMMARY_SQL} GROUP BY c.id ORDER BY c.id DESC LIMIT 100`).map((r) => {
+    const s = toSummary(r, showCost);
+    // A blind counter must not see differences of the count in progress.
+    if (s.status === 'open' && !showOpenVariance) hideVariance(s);
+    return s;
+  });
+}
+
+function hideVariance(s: CountSummary): void {
+  s.differences = 0;
+  s.missingUnits = 0;
+  s.extraUnits = 0;
+  s.varianceCostFils = null;
 }
 
 export function getCount(
@@ -178,12 +209,7 @@ export function getCount(
   // Expected quantities are hidden while counting for people who cannot apply the count (blind count).
   const reveal = opts.showExpected || s.status !== 'open';
   const summary = toSummary(s, opts.showCost);
-  if (!reveal) {
-    summary.differences = 0;
-    summary.missingUnits = 0;
-    summary.extraUnits = 0;
-    summary.varianceCostFils = null;
-  }
+  if (!reveal) hideVariance(summary);
   return {
     summary,
     lines: rows.map((r) => {

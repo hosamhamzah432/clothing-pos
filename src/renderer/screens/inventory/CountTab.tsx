@@ -20,11 +20,14 @@ export function CountTab({ canStart }: { canStart: boolean }) {
   const [categoryId, setCategoryId] = useState<number | null>(null);
   const [note, setNote] = useState('');
 
+  // A count in progress opens straight away the first time; after that, Back shows the list.
+  const autoOpened = useRef(false);
   const load = useCallback(() => {
     run('count.list', undefined).then((list) => {
       setCounts(list);
       const open = list.find((c) => c.status === 'open');
-      if (open) setViewing(open.id);
+      if (open && !autoOpened.current) setViewing(open.id);
+      autoOpened.current = true;
     }, () => setCounts([]));
   }, [run]);
 
@@ -32,7 +35,7 @@ export function CountTab({ canStart }: { canStart: boolean }) {
   useEffect(() => {
     run('inv.categories', {}).then((c) => {
       setCategories(c);
-      setCategoryId(c[0]?.id ?? null);
+      setCategoryId(c.find((x) => !x.parentId)?.id ?? null);
     }, () => setCategories([]));
   }, [run]);
 

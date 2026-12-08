@@ -64,14 +64,37 @@ test('a category count only covers that category, and only one count runs at a t
   await ok(api.call('count.start', { scope: 'full', categoryId: null, note: '' }));
 });
 
-test('sales made during a count are kept when the count is applied', async () => {
+test('stock changes during a count are neither lost nor counted twice', async () => {
   const { api, db } = await store();
+  const qty = (id: number) => db.get<{ q: number }>('SELECT qty_on_hand AS q FROM product_variants WHERE id = ?', id)!.q;
+  const a = db.get<{ id: number }>("SELECT id FROM product_variants WHERE barcode = '1111111111116'")!.id; // 5 in stock
+  const b = db.get<{ id: number }>("SELECT id FROM product_variants WHERE barcode = '2222222222222'")!.id; // 3 in stock
   const { id } = await ok(api.call('count.start', { scope: 'full', categoryId: null, note: '' }));
-  const v = db.get<{ id: number }>("SELECT id FROM product_variants WHERE barcode = '1111111111116'")!.id;
-  await ok(api.call('inv.adjust', { variantId: v, reason: 'damaged', qty: 1, note: 'during count' }));
-  await ok(api.call('count.set', { id, variantId: v, qty: 5 }));
+
+  // A: one piece leaves before A is counted; the shelf then holds 4 and 4 are counted.
+  await ok(api.call('inv.adjust', { variantId: a, reason: 'damaged', qty: 1, note: 'before counting' }));
+  await ok(api.call('count.set', { id, variantId: a, qty: 4 }));
+  // B: counted correctly at 3; then one piece leaves after counting.
+  await ok(api.call('count.set', { id, variantId: b, qty: 3 }));
+  await ok(api.call('inv.adjust', { variantId: b, reason: 'damaged', qty: 1, note: 'after counting' }));
+
+  const view = await ok(api.call('count.get', { id, filter: 'differences' }));
+  assert.equal(view.lines.length, 0, 'nothing is really missing');
   await ok(api.call('count.apply', { id, uncountedAsZero: false }));
-  assert.equal(db.get<{ q: number }>('SELECT qty_on_hand AS q FROM product_variants WHERE id = ?', v)!.q, 4, 'counted 5 against 5 expected: no change on top of the later removal');
+  assert.equal(qty(a), 4);
+  assert.equal(qty(b), 2);
+});
+
+test('blind counters do not see the differences of a count in progress in the list', async () => {
+  const { api } = await store();
+  const roles = await ok(api.call('roles.list', {}));
+  await ok(api.call('roles.setLevel', { roleId: roles.find((r) => r.key === 'manager')!.id, action: 'stock.count_apply', level: 'denied' }));
+  const { id } = await ok(api.call('count.start', { scope: 'full', categoryId: null, note: '' }));
+  await ok(api.call('count.set', { id, variantId: 1, qty: 0 }));
+  assert.equal((await ok(api.call('count.list', undefined)))[0].missingUnits, 5);
+  await ok(api.call('auth.login', { code: '7777' }));
+  const list = await ok(api.call('count.list', undefined));
+  assert.deepEqual([list[0].missingUnits, list[0].extraUnits, list[0].differences, list[0].varianceCostFils], [0, 0, 0, null]);
 });
 
 test('managers count blind; applying needs approval; reps and privacy view have no access', async () => {

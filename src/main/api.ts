@@ -296,8 +296,8 @@ export class Api {
       },
       // ---------- Stock counts ----------
       'count.list': () => {
-        this.countAccess();
-        return listCounts(db_, this.canSeeCost());
+        const s = this.countAccess();
+        return listCounts(db_, this.canSeeCost(), sessionLevel(db_, s, 'stock.count_apply') !== 'denied');
       },
       'count.get': (a) => {
         const s = this.countAccess();
