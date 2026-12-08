@@ -39,7 +39,8 @@ export const SETUP = {
   adminCode: '1234',
 };
 
-export function clock(start = Date.UTC(2026, 11, 8, 9)) {
+/** A controllable clock that starts at the real time, so it agrees with times the database writes. */
+export function clock(start = Date.now()) {
   let t = start;
   return { now: () => t, advance: (ms: number) => (t += ms) };
 }

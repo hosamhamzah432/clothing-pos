@@ -593,7 +593,8 @@ export class Api {
     const s = this.sellAccess();
     const sale = db_get(this.db, saleId);
     if (!sale) throw new AppError('not_found', 'Sale not found.');
-    const recent = this.now() - Date.parse(sale.created_at) < 5 * 60_000;
+    const age = this.now() - Date.parse(sale.created_at);
+    const recent = age > -60_000 && age < 5 * 60_000;
     return (allowPrinted || sale.print_count === 0) && sale.cashier_id === s.userId && recent;
   }
 
