@@ -27,7 +27,7 @@ export function BarChart({
 }: {
   bars: Bar[];
   height?: number;
-  formatAxis(v: number): string;
+  formatAxis(v: number, step: number): string;
   rtl: boolean;
   label: string;
   maxTicks?: number;
@@ -93,7 +93,7 @@ export function BarChart({
             <g key={v}>
               <line className={v === 0 ? 'bc-base' : 'bc-grid'} x1={plotX0} x2={plotX0 + plotW} y1={y(v)} y2={y(v)} />
               <text className="bc-axis" x={rtl ? width - 4 : axisW - 8} y={y(v)} dy="0.32em" textAnchor="end" direction="ltr">
-                {formatAxis(v)}
+                {formatAxis(v, step)}
               </text>
             </g>
           ))}

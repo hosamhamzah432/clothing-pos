@@ -122,7 +122,8 @@ function SalesView({ canExport }: { canExport: boolean }) {
     setFailed(false);
     run('report.sales', { range }).then(
       (r) => live && (setReport(r), setLoading(false)),
-      () => live && (setFailed(true), setLoading(false)),
+      // Never leave the last period's figures on screen under a new period's name.
+      () => live && (setReport(null), setFailed(true), setLoading(false)),
     );
     return () => {
       live = false;
@@ -133,8 +134,10 @@ function SalesView({ canExport }: { canExport: boolean }) {
     setPreset(p);
     setRange(presetRange(p, new Date(), weekStart));
   };
-  const setFrom = (v: string) => isDay(v) && (setPreset('custom'), setRange((r) => ({ from: v, to: v > r.to ? v : r.to })));
-  const setTo = (v: string) => isDay(v) && (setPreset('custom'), setRange((r) => ({ from: v < r.from ? v : r.from, to: v })));
+  // Date fields report every keystroke while a year is typed (0002, 0020, 0202…): ignore those.
+  const usable = (v: string) => isDay(v) && v >= '2000-01-01';
+  const setFrom = (v: string) => usable(v) && (setPreset('custom'), setRange((r) => ({ from: v, to: v > r.to ? v : r.to })));
+  const setTo = (v: string) => usable(v) && (setPreset('custom'), setRange((r) => ({ from: v < r.from ? v : r.from, to: v })));
   const step = (dir: -1 | 1) => {
     setPreset('custom');
     setRange((r) => shiftRange(r, dir));
@@ -146,7 +149,12 @@ function SalesView({ canExport }: { canExport: boolean }) {
   const rtl = language === 'ar';
   const ctx = { language, digits } as const;
   const pct = (bp: number) => localizeDigits(`${(bp / 100).toFixed(1)}%`, digits);
-  const compact = (fils: number) => localizeDigits(Math.round(fils / 1000).toLocaleString('en-US'), digits);
+  /** Axis labels in whole currency units, with decimals when the gridlines are closer than one unit. */
+  const compact = (fils: number, step: number) => {
+    const decimals = step >= 1000 ? 0 : step >= 100 ? 1 : step >= 10 ? 2 : 3;
+    const v = Math.abs(fils) < 0.5 ? 0 : fils / 1000;
+    return localizeDigits(v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }), digits);
+  };
 
   const bars: Bar[] = useMemo(() => {
     if (!report) return [];
@@ -166,7 +174,7 @@ function SalesView({ canExport }: { canExport: boolean }) {
 
   const hourBars: Bar[] = useMemo(() => {
     if (!report) return [];
-    const active = report.hours.filter((h) => h.salesCount > 0);
+    const active = report.hours.filter((h) => h.salesFils !== 0);
     if (!active.length) return [];
     const lo = Math.min(...active.map((h) => h.hour));
     const hi = Math.max(...active.map((h) => h.hour));
@@ -180,7 +188,7 @@ function SalesView({ canExport }: { canExport: boolean }) {
   }, [report, language, digits]);
 
   const name = (x: { nameEn: string; nameAr: string }) => (language === 'ar' ? x.nameAr || x.nameEn : x.nameEn || x.nameAr) || t('rpt.uncategorized');
-  const empty = s && s.salesCount === 0 && s.refundsCount === 0;
+  const empty = s && s.salesFils === 0 && s.refundsFils === 0 && s.salesCount === 0;
 
   return (
     <div className="report-page">
@@ -204,11 +212,11 @@ function SalesView({ canExport }: { canExport: boolean }) {
           </button>
           <strong className="range-label">{formatRange(range, ctx)}</strong>
           <span className="toolbar-spacer" />
-          {canExport && <ExportButtons onExport={(f) => void exporter.go(f)} busy={exporter.busy || loading || !report} />}
+          {canExport && <ExportButtons onExport={(f) => void exporter.go(f)} busy={exporter.busy || loading || failed || !report} />}
         </div>
       </div>
 
-      {failed && !report && <p className="muted empty">{t('rpt.couldNotLoad')}</p>}
+      {failed && <p className="muted empty">{t('rpt.couldNotLoad')}</p>}
       {report && s && (
         <div className={loading ? 'report-body is-loading' : 'report-body'} aria-busy={loading}>
           <div className="kpi-row">

@@ -1,7 +1,7 @@
 import type { Db } from '../db/db.ts';
 import { audit, type Actor } from './audit.ts';
 import { AppError, invalid } from './errors.ts';
-import { recordCashMovement } from './shifts.ts';
+import { currentShift, recordCashMovement } from './shifts.ts';
 import {
   EXPENSE_ICONS,
   EXPENSE_METHODS,
@@ -156,7 +156,9 @@ export function saveExpense(db: Db, actor: Actor, raw: ExpenseInput, today: Day)
       if (before.cash_movement_id !== null) {
         // The cash already left the drawer; only the description can change.
         if (input.amountFils !== before.amount_fils || input.method !== 'till' || input.paidOn !== before.paid_on) {
-          throw new AppError('conflict', 'This was paid from the till, so its amount, date and payment can’t change. Delete it and add it again instead.');
+          throw new AppError('conflict', tillShiftOpen(db, before.cash_movement_id)
+            ? 'This was paid from the till, so its amount, date and payment can’t change. Delete it (the cash goes back on the drawer count) and add it again.'
+            : 'This was paid from the till on a shift that is now closed, so its amount, date and payment can’t change.');
         }
       } else if (input.method === 'till') {
         throw invalid('Only new expenses can be paid from the till.');
@@ -203,10 +205,25 @@ export function saveExpense(db: Db, actor: Actor, raw: ExpenseInput, today: Day)
   });
 }
 
-/** Deleted expenses stay in the database (and the activity log) but leave every total. */
+/** Whether the shift a till pay-out came from is still the open one. */
+function tillShiftOpen(db: Db, movementId: number): boolean {
+  const m = db.get<{ shift_id: number }>('SELECT shift_id FROM cash_movements WHERE id = ?', movementId);
+  const open = currentShift(db);
+  return !!m && !!open && m.shift_id === open.id;
+}
+
+/**
+ * Deleted expenses stay in the database (and the activity log) but leave every total.
+ * Cash paid from the till goes back on the drawer count while its shift is open; once the
+ * shift is closed its count is final, so the pay-out stays on it.
+ */
 export function deleteExpense(db: Db, actor: Actor, id: number, reason: string): void {
   db.tx(() => {
     const before = getExpense(db, id);
+    const row = db.get<{ cash_movement_id: number | null }>('SELECT cash_movement_id FROM expenses WHERE id = ?', id)!;
+    if (row.cash_movement_id !== null && tillShiftOpen(db, row.cash_movement_id)) {
+      recordCashMovement(db, actor, 'pay_in', before.amountFils, `Expense #${id} deleted`);
+    }
     db.run(
       "UPDATE expenses SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), deleted_by = ?, delete_reason = ? WHERE id = ?",
       actor.userId,

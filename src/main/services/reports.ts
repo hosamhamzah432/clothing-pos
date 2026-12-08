@@ -70,6 +70,9 @@ export function salesReport(db: Db, rawRange: DateRange, access: ReportAccess, t
   )!.n;
 
   // ---- summary
+  // Prices include tax, which belongs to the tax office: profit is worked out on amounts without it.
+  const refundTax = (r: { total_fils: number; sale_total: number; sale_tax: number }) =>
+    r.sale_total > 0 ? Math.round((r.sale_tax * r.total_fils) / r.sale_total) : 0;
   let salesFils = 0, grossFils = 0, discountFils = 0, itemsSold = 0, taxFils = 0, cost = 0;
   for (const s of sales) {
     salesFils += s.total_fils;
@@ -84,7 +87,7 @@ export function salesReport(db: Db, rawRange: DateRange, access: ReportAccess, t
     refundsFils += r.total_fils;
     cost -= r.cost_total_fils;
     // The tax given back is the sale's share of tax, in proportion to what was refunded.
-    if (r.sale_total > 0) taxFils -= Math.round((r.sale_tax * r.total_fils) / r.sale_total);
+    taxFils -= refundTax(r);
   }
   const netFils = salesFils - refundsFils;
   const quickSalesFils = db.get<{ v: number | null }>(
@@ -95,7 +98,7 @@ export function salesReport(db: Db, rawRange: DateRange, access: ReportAccess, t
   )!.v ?? 0;
   const expenseRows = access.profit ? expenseTotals(db, range.from, range.to) : null;
   const expensesFils = expenseRows ? expenseRows.reduce((a, e) => a + e.amount, 0) : null;
-  const grossProfit = netFils - cost;
+  const grossProfit = netFils - taxFils - cost;
 
   // ---- series (every day or month in the range, so gaps show as zero)
   const series = new Map<string, SeriesPoint>();
@@ -114,13 +117,13 @@ export function salesReport(db: Db, rawRange: DateRange, access: ReportAccess, t
     if (!p) continue;
     p.netFils += s.total_fils;
     p.salesCount += 1;
-    if (p.profitFils !== null) p.profitFils += s.total_fils - s.cost_total_fils;
+    if (p.profitFils !== null) p.profitFils += s.total_fils - s.tax_fils - s.cost_total_fils;
   }
   for (const r of refunds) {
     const p = series.get(bucketOf(r.created_at));
     if (!p) continue;
     p.netFils -= r.total_fils;
-    if (p.profitFils !== null) p.profitFils -= r.total_fils - r.cost_total_fils;
+    if (p.profitFils !== null) p.profitFils -= r.total_fils - refundTax(r) - r.cost_total_fils;
   }
 
   // ---- hours
@@ -175,15 +178,17 @@ export function salesReport(db: Db, rawRange: DateRange, access: ReportAccess, t
   const lines = db.all<{
     variant_id: number | null; quick_button_id: number | null; category_id: number | null; name_en: string; name_ar: string;
     size: string; color: string; barcode: string; qty: number; amount: number; unit_cost_fils: number;
+    sale_total: number; sale_tax: number;
   }>(
     `SELECT i.variant_id, i.quick_button_id, i.category_id, i.name_en, i.name_ar, i.size, i.color, i.barcode,
-            i.qty, i.line_total_fils AS amount, i.unit_cost_fils
+            i.qty, i.line_total_fils AS amount, i.unit_cost_fils, s.total_fils AS sale_total, s.tax_fils AS sale_tax
        FROM sale_items i JOIN sales s ON s.id = i.sale_id
       WHERE s.status = 'completed' AND s.created_at >= ? AND s.created_at < ?
      UNION ALL
      SELECT i.variant_id, i.quick_button_id, i.category_id, i.name_en, i.name_ar, i.size, i.color, i.barcode,
-            -ri.qty, -ri.amount_fils, i.unit_cost_fils
+            -ri.qty, -ri.amount_fils, i.unit_cost_fils, s.total_fils, s.tax_fils
        FROM refund_items ri JOIN refunds r ON r.id = ri.refund_id JOIN sale_items i ON i.id = ri.sale_item_id
+       JOIN sales s ON s.id = i.sale_id
       WHERE r.created_at >= ? AND r.created_at < ?`,
     startIso,
     endIso,
@@ -196,7 +201,8 @@ export function salesReport(db: Db, rawRange: DateRange, access: ReportAccess, t
   );
   const items = new Map<string, ItemRow>();
   for (const l of lines) {
-    const profit = l.amount - l.qty * l.unit_cost_fils;
+    const tax = l.sale_total > 0 ? Math.round((l.amount * l.sale_tax) / l.sale_total) : 0;
+    const profit = l.amount - tax - l.qty * l.unit_cost_fils;
     const cid = l.category_id ?? null;
     let c = cats.get(cid);
     if (!c) {
@@ -238,7 +244,7 @@ export function salesReport(db: Db, rawRange: DateRange, access: ReportAccess, t
       quickSalesFils,
       costFils: access.profit ? cost : null,
       grossProfitFils: access.profit ? grossProfit : null,
-      marginBp: access.profit && netFils > 0 ? Math.round((grossProfit * 10_000) / netFils) : null,
+      marginBp: access.profit && netFils - taxFils > 0 ? Math.round((grossProfit * 10_000) / (netFils - taxFils)) : null,
       expensesFils,
       netProfitFils: access.profit && expensesFils !== null ? grossProfit - expensesFils : null,
     },
@@ -297,7 +303,12 @@ const SCALED_KEY = /Fils$|Count$|^qty$|^count$|^units$|^items$|^itemsSold$/;
 const KEEP = new Set(['avgSaleFils', 'taxRateBp', 'marginBp']);
 
 function scaleDeep(v: unknown, pct: number, key = ''): unknown {
-  if (typeof v === 'number') return SCALED_KEY.test(key) && !KEEP.has(key) ? Math.round((v * pct) / 100) : v;
+  if (typeof v === 'number') {
+    if (!SCALED_KEY.test(key) || KEEP.has(key)) return v;
+    const scaled = Math.round((v * pct) / 100);
+    // A count that was there stays there: one sale must not turn into "no sales".
+    return !key.endsWith('Fils') && v > 0 && scaled === 0 ? 1 : scaled;
+  }
   if (Array.isArray(v)) return v.map((x) => scaleDeep(x, pct, key));
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, scaleDeep(x, pct, k)]));
   return v;

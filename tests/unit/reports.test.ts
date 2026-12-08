@@ -271,3 +271,55 @@ function readZip(zip: Uint8Array): Map<string, string> {
   assert.equal(dv.getUint32(p, true), 0x02014b50, 'central directory follows the entries');
   return out;
 }
+
+test('profit leaves out the tax included in prices', async () => {
+  const { api, m } = await store();
+  const settings = (await ok(api.call('app.status', undefined))).settings;
+  await ok(api.call('settings.update', { key: 'sales', value: { ...settings.sales, taxRateBp: 1600 } }));
+  await ok(api.call('shift.open', { openingCashFils: 0 }));
+  const x = await ok(api.call('sale.complete', { sale: sale([line(m, 1, 11600)], [{ method: 'card', amountFils: 11600 }]), tokens: [] }));
+  assert.equal(x.taxFils, 1600);
+  const r = await ok(api.call('report.sales', { range: { from: today(), to: today() } }));
+  assert.equal(r.summary.taxFils, 1600);
+  assert.equal(r.summary.grossProfitFils, 10000 - 7000, 'the 1.600 of tax isn’t profit');
+  assert.equal(r.summary.marginBp, 3000);
+  assert.equal(r.series[0].profitFils, 3000);
+  assert.equal(r.byCategory[0].profitFils, 3000);
+  assert.equal(r.topItems[0].profitFils, 3000);
+});
+
+test('deleting a till expense puts the cash back while its shift is open', async () => {
+  const { api } = await store();
+  const bags = (await ok(api.call('expense.categories', undefined))).find((c) => c.icon === 'bag')!;
+  await ok(api.call('shift.open', { openingCashFils: 100000 }));
+  const typo = await ok(api.call('expense.save', { expense: { categoryId: bags.id, amountFils: 50000, paidOn: today(), method: 'till', payee: '', note: '' } }));
+  await ok(api.call('expense.delete', { id: typo.id, reason: 'typo' }));
+  await ok(api.call('expense.save', { expense: { categoryId: bags.id, amountFils: 5000, paidOn: today(), method: 'till', payee: '', note: '' } }));
+  assert.equal((await ok(api.call('shift.report', {}))).expectedCashFils, 95000);
+
+  // Once the shift is closed its count is final: deleting no longer touches the drawer.
+  await ok(api.call('shift.close', { countedCashFils: 95000, note: '' }));
+  const last = (await ok(api.call('expense.list', { from: today(), to: today() }))).rows[0];
+  const edit = await api.call('expense.save', { expense: { ...last, amountFils: 4000 } });
+  assert.equal(!edit.ok && edit.error.code, 'conflict');
+  await ok(api.call('expense.delete', { id: last.id, reason: '' }));
+  await ok(api.call('shift.open', { openingCashFils: 95000 }));
+  assert.equal((await ok(api.call('shift.report', {}))).expectedCashFils, 95000);
+});
+
+test('the expense list is only for people fully allowed; privacy view gets scaled amounts', async () => {
+  const { api } = await store();
+  const rent = (await ok(api.call('expense.categories', undefined))).find((c) => c.icon === 'rent')!;
+  await ok(api.call('expense.save', { expense: { categoryId: rent.id, amountFils: 900000, paidOn: today(), method: 'bank', payee: 'Landlord', note: '' } }));
+  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
+
+  await ok(api.call('auth.login', { code: '5555' }));
+  const rep = await api.call('expense.list', { from: today(), to: today() });
+  assert.equal(!rep.ok && rep.error.code, 'denied', 'reps can add expenses with approval but not read salaries and rent');
+  assert.ok((await ok(api.call('expense.categories', undefined))).length > 0, 'they still get the types to choose from');
+
+  await ok(api.call('auth.login', { code: '2468' }));
+  const p = await ok(api.call('expense.list', { from: today(), to: today() }));
+  assert.equal(p.rows[0].amountFils, 270000);
+  assert.equal(p.totalFils, 270000);
+});

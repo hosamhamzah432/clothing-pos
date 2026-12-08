@@ -638,9 +638,14 @@ export class Api {
         return listExpenseCategories(db_);
       },
       'expense.list': (a) => {
-        this.expenseAccess();
+        const s = this.expenseViewAccess();
         const rows = listExpenses(db_, a.from, a.to);
-        return { rows, totalFils: rows.reduce((t, e) => t + e.amountFils, 0), shiftOpen: currentShift(db_) !== null };
+        const out = { rows, totalFils: rows.reduce((t, e) => t + e.amountFils, 0), shiftOpen: currentShift(db_) !== null };
+        if (s.mode !== 'privacy') return out;
+        // Privacy view: amounts leave this process already scaled, like the reports.
+        const pct = privacyPct(db_);
+        const scale = (f: number) => Math.round((f * pct) / 100);
+        return { ...out, rows: rows.map((e) => ({ ...e, amountFils: scale(e.amountFils) })), totalFils: scale(out.totalFils) };
       },
       'expense.save': (a) => {
         const e = a.expense;
@@ -676,9 +681,19 @@ export class Api {
     return s.mode === 'privacy' ? scaleForPrivacy(report, privacyPct(this.db)) : report;
   }
 
-  /** Viewing expenses: anyone who may record them or see profit. */
+  /** The list of expense types: anyone who may record an expense (even with approval) or see profit. */
   private expenseAccess(): Session {
     return this.anyOf(['expense.create', 'expense.edit', 'expense.delete', 'expense.manage_categories', 'report.view_profit']);
+  }
+
+  /** The expenses themselves (salaries, rent…): only people fully allowed to manage them or see profit. */
+  private expenseViewAccess(): Session {
+    const s = this.requireSession();
+    const keys: ActionKey[] = ['expense.edit', 'expense.delete', 'report.view_profit'];
+    if (!keys.some((k) => sessionLevel(this.db, s, k) === 'allowed')) {
+      throw new AppError('denied', 'You don’t have access to this.', { action: 'report.view_profit' });
+    }
+    return s;
   }
 
   /** A second permission in one request; keeps the first approver if this one needs none. */

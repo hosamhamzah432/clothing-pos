@@ -30,7 +30,8 @@ function monthRange(y: number, m: number) {
 }
 
 export function Expenses() {
-  const { t, run, money, num, language, status } = useApp();
+  // Amounts arrive ready to show (scaled in privacy view by the main process).
+  const { t, run, moneyExact: money, num, language, status } = useApp();
   const now = new Date();
   const [ym, setYm] = useState({ y: now.getFullYear(), m: now.getMonth() });
   const [levels, setLevels] = useState<Record<string, Level> | null>(null);
@@ -42,13 +43,20 @@ export function Expenses() {
   const digits = status.settings.region.digits;
 
   useEffect(() => {
-    run('access.levels', { actions: ['expense.create', 'expense.edit', 'expense.delete', 'expense.manage_categories'] }).then(setLevels, () => setLevels({}));
+    run('access.levels', { actions: ['expense.create', 'expense.edit', 'expense.delete', 'expense.manage_categories', 'report.view_profit'] }).then(setLevels, () => setLevels({}));
   }, [run]);
 
+  // The list shows salaries and rent: only for people fully allowed to manage expenses or see profit.
+  const canView = levels !== null && ['expense.edit', 'expense.delete', 'report.view_profit'].some((a) => levels[a] === 'allowed');
   const load = useCallback(() => {
+    if (!canView) return;
     const r = monthRange(ym.y, ym.m);
     run('expense.list', r).then(setData, () => setData({ rows: [], totalFils: 0, shiftOpen: false }));
-  }, [run, ym]);
+  }, [run, ym, canView]);
+  useEffect(() => {
+    // People who may only add expenses still need to know whether a shift is open (to pay from the till).
+    if (levels && !canView) run('shift.current', undefined).then((r) => setData({ rows: [], totalFils: 0, shiftOpen: r.shift !== null }), () => setData({ rows: [], totalFils: 0, shiftOpen: false }));
+  }, [run, levels, canView]);
 
   useEffect(() => {
     run('expense.categories', undefined).then(setCats, () => setCats([]));
@@ -87,6 +95,13 @@ export function Expenses() {
         </div>
       </header>
 
+      {levels && !canView ? (
+        <div className="panel empty-state">
+          <p className="muted">{t('exp.addOnly')}</p>
+          {can('expense.create') && <button type="button" className="btn btn-primary" onClick={() => setEditing('new')}><Icon name="plus" size={18} />{t('exp.add')}</button>}
+        </div>
+      ) : (
+      <>
       <div className="month-nav">
         <button type="button" className="icon-btn" onClick={() => move(-1)} aria-label={t('exp.prevMonth')}><Icon name={rtl ? 'chevronRight' : 'chevronLeft'} size={20} /></button>
         <h2 className="month-label">{monthLabel}</h2>
@@ -153,6 +168,8 @@ export function Expenses() {
           </aside>
         </div>
       )}
+      </>
+      )}
 
       {editing && (
         <ExpenseDialog
@@ -162,6 +179,7 @@ export function Expenses() {
           onClose={() => setEditing(null)}
           onSaved={(e) => {
             setEditing(null);
+            if (!canView) return;
             const d = new Date(`${e.paidOn}T12:00:00`);
             setYm({ y: d.getFullYear(), m: d.getMonth() });
             load();
@@ -285,7 +303,7 @@ function ExpenseDialog({
 }
 
 function DeleteDialog({ expense, onClose, onDone }: { expense: Expense; onClose(): void; onDone(): void }) {
-  const { t, run, toast, money } = useApp();
+  const { t, run, toast, moneyExact: money } = useApp();
   const [reason, setReason] = useState('');
   const go = async () => {
     try {
