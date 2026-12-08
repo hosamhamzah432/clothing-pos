@@ -23,9 +23,11 @@ export function ReceiveTab() {
   const [lines, setLines] = useState<Line[]>([]);
   const [addingSupplier, setAddingSupplier] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [canSeeCost, setCanSeeCost] = useState(false);
 
   useEffect(() => {
     run('inv.suppliers', undefined).then(setSuppliers, () => setSuppliers([]));
+    run('inv.stock', { limit: 1 }).then((r) => setCanSeeCost(r.canSeeCost), () => setCanSeeCost(false));
   }, [run]);
 
   const add = (row: StockRow) => {
@@ -87,8 +89,8 @@ export function ReceiveTab() {
               <th>{t('inv.item')}</th>
               <th>{t('inv.size')} · {t('inv.color')}</th>
               <th>{t('rcv.qty')}</th>
-              <th>{t('rcv.unitCost')}</th>
-              <th className="num">{t('rcv.lineTotal')}</th>
+              {canSeeCost && <th>{t('rcv.unitCost')}</th>}
+              {canSeeCost && <th className="num">{t('rcv.lineTotal')}</th>}
               <th />
             </tr>
           </thead>
@@ -98,19 +100,21 @@ export function ReceiveTab() {
                 <td className="strong">{localName(l.row, language)}</td>
                 <td>{variantLabel(l.row)}</td>
                 <td><input className="input input-sm input-num" inputMode="numeric" value={l.qty} onChange={(e) => setLines(lines.map((x, j) => (j === i ? { ...x, qty: e.target.value.replace(/\D/g, '').slice(0, 6) } : x)))} aria-label={t('rcv.qty')} /></td>
-                <td><MoneyInput value={l.unitCostFils} onChange={(v) => setLines(lines.map((x, j) => (j === i ? { ...x, unitCostFils: v } : x)))} className="input input-sm w-money" ariaLabel={t('rcv.unitCost')} /></td>
-                <td className="num">{money((Number(l.qty) || 0) * (l.unitCostFils ?? 0))}</td>
+                {canSeeCost && <td><MoneyInput value={l.unitCostFils} onChange={(v) => setLines(lines.map((x, j) => (j === i ? { ...x, unitCostFils: v } : x)))} className="input input-sm w-money" ariaLabel={t('rcv.unitCost')} /></td>}
+                {canSeeCost && <td className="num">{money((Number(l.qty) || 0) * (l.unitCostFils ?? 0))}</td>}
                 <td className="row-actions-cell"><button type="button" className="icon-btn" aria-label={t('inv.removeRow')} onClick={() => setLines(lines.filter((_, j) => j !== i))}><Icon name="close" size={18} /></button></td>
               </tr>
             ))}
           </tbody>
-          <tfoot>
-            <tr>
-              <td colSpan={4} className="strong">{t('rcv.total')}</td>
-              <td className="num strong">{money(total)}</td>
-              <td />
-            </tr>
-          </tfoot>
+          {canSeeCost && (
+            <tfoot>
+              <tr>
+                <td colSpan={4} className="strong">{t('rcv.total')}</td>
+                <td className="num strong">{money(total)}</td>
+                <td />
+              </tr>
+            </tfoot>
+          )}
         </table>
       )}
       <div className="form-actions">

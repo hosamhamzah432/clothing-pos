@@ -52,6 +52,9 @@ export function saveCategory(db: Db, actor: Actor, input: CategoryInput): number
       const parent = db.get<{ parent_id: number | null }>('SELECT parent_id FROM categories WHERE id = ?', input.parentId);
       if (!parent) throw invalid('Parent category not found.');
       if (parent.parent_id) throw invalid('Categories can only be one level deep.');
+      if (input.id && db.get('SELECT 1 FROM categories WHERE parent_id = ? AND is_active = 1', input.id)) {
+        throw invalid('This category has categories inside it, so it cannot go inside another one.');
+      }
     }
     const values = [input.parentId || null, nameEn || nameAr, nameAr || nameEn, input.iconKey, input.color.toUpperCase(), sortOrder] as const;
     if (input.id) {

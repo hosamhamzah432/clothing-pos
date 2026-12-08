@@ -229,3 +229,47 @@ test('barcode drawing tables are well-formed', async () => {
   assert.equal(ean13Modules('036000291452')!.length, 95, 'UPC-A is drawn as EAN-13');
   assert.equal(code128Modules('AB-12')!.length, 11 * (1 + 5 + 1) + 13);
 });
+
+test('staff who cannot see costs can receive stock without changing the average cost', async () => {
+  const { api, categoryId } = await store();
+  const { id } = await ok(api.call('inv.saveProduct', { id: null, product: tee(categoryId) }));
+  const v = (await ok(api.call('inv.product', { id }))).product.variants[0];
+  await ok(api.call('auth.login', { code: '5555' }));
+  await ok(api.call('inv.receive', { supplierId: null, reference: '', notes: '', lines: [{ variantId: v.id, qty: 10, unitCostFils: 0 }], approvalCode: '1234' }));
+  await ok(api.call('auth.login', { code: '1234' }));
+  const after = (await ok(api.call('inv.product', { id }))).product.variants[0];
+  assert.equal(after.qtyOnHand, 20);
+  assert.equal(after.costFils, 4000);
+});
+
+test('an import without costs keeps existing costs', async () => {
+  const { api, categoryId } = await store();
+  await ok(api.call('inv.saveProduct', { id: null, product: tee(categoryId) }));
+  await ok(api.call('inv.importApply', { csv: 'barcode,name_en,category,price\n6291041500213,Basic tee,T-shirts,9.5\n' }));
+  const m = await ok(api.call('inv.findBarcode', { barcode: '6291041500213' }));
+  assert.equal(m?.priceFils, 9500);
+  assert.equal(m?.costFils, 4000);
+});
+
+test('import needs price permission to change prices of existing items', async () => {
+  const { api, categoryId } = await store();
+  await ok(api.call('inv.saveProduct', { id: null, product: tee(categoryId) }));
+  const roles = await ok(api.call('roles.list', {}));
+  const manager = roles.find((r) => r.key === 'manager')!;
+  await ok(api.call('roles.setLevel', { roleId: manager.id, action: 'inventory.import', level: 'allowed' }));
+  await ok(api.call('roles.setLevel', { roleId: manager.id, action: 'product.edit_price', level: 'denied' }));
+  await ok(api.call('auth.login', { code: '7777' }));
+  const r = await api.call('inv.importApply', { csv: 'barcode,name_en,category,price\n6291041500213,Basic tee,T-shirts,1\n' });
+  assert.equal(!r.ok && r.error.code, 'denied');
+  // Same price: nothing to approve.
+  await ok(api.call('inv.importApply', { csv: 'barcode,name_en,category,price\n6291041500213,Basic tee,T-shirts,9\n' }));
+});
+
+test('a category with sub-categories cannot be moved inside another', async () => {
+  const { api, categoryId } = await store();
+  const list = await ok(api.call('inv.saveCategory', { id: null, parentId: categoryId, nameEn: 'Graphic tees', nameAr: '', iconKey: 'tshirt', color: '#23408E', sortOrder: 1 }));
+  const other = await ok(api.call('inv.saveCategory', { id: null, parentId: null, nameEn: 'Tops', nameAr: '', iconKey: 'shirt', color: '#23408E', sortOrder: 2 }));
+  const parent = list.find((c) => c.id === categoryId)!;
+  const r = await api.call('inv.saveCategory', { ...parent, parentId: other.find((c) => c.nameEn === 'Tops')!.id });
+  assert.equal(!r.ok && r.error.code, 'invalid_input');
+});

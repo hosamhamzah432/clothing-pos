@@ -49,6 +49,7 @@ export function receiveStock(
   db: Db,
   actor: Actor,
   input: { supplierId: number | null; reference: string; notes: string; lines: ReceiveLine[] },
+  opts: { useCurrentCost?: boolean } = {},
 ): number {
   const lines = Array.isArray(input.lines) ? input.lines : [];
   if (lines.length === 0) throw invalid('Add at least one item.');
@@ -58,7 +59,9 @@ export function receiveStock(
   }
   return db.tx(() => {
     if (input.supplierId && !db.get('SELECT 1 FROM suppliers WHERE id = ?', input.supplierId)) throw invalid('Supplier not found.');
-    const total = lines.reduce((s, l) => s + l.qty * l.unitCostFils, 0);
+    const costOf = (l: ReceiveLine) =>
+      opts.useCurrentCost ? (db.get<{ cost_fils: number }>('SELECT cost_fils FROM product_variants WHERE id = ?', l.variantId)?.cost_fils ?? 0) : l.unitCostFils;
+    const total = lines.reduce((s, l) => s + l.qty * costOf(l), 0);
     const { lastInsertRowid: purchaseId } = db.run(
       'INSERT INTO purchases (supplier_id, reference, notes, user_id, approver_id, total_cost_fils) VALUES (?, ?, ?, ?, ?, ?)',
       input.supplierId || null,
@@ -71,9 +74,11 @@ export function receiveStock(
     for (const l of lines) {
       const v = db.get<{ qty_on_hand: number; cost_fils: number }>('SELECT qty_on_hand, cost_fils FROM product_variants WHERE id = ?', l.variantId);
       if (!v) throw new AppError('not_found', 'Item not found.');
-      db.run('INSERT INTO purchase_lines (purchase_id, variant_id, qty, unit_cost_fils) VALUES (?, ?, ?, ?)', purchaseId, l.variantId, l.qty, l.unitCostFils);
-      db.run('UPDATE product_variants SET cost_fils = ? WHERE id = ?', weightedCost(v.qty_on_hand, v.cost_fils, l.qty, l.unitCostFils), l.variantId);
-      applyMovement(db, actor, { variantId: l.variantId, qtyChange: l.qty, reason: 'receive', refType: 'purchase', refId: purchaseId, unitCostFils: l.unitCostFils });
+      // Someone who cannot see costs records the delivery at the current cost, leaving the average unchanged.
+      const unitCost = opts.useCurrentCost ? v.cost_fils : l.unitCostFils;
+      db.run('INSERT INTO purchase_lines (purchase_id, variant_id, qty, unit_cost_fils) VALUES (?, ?, ?, ?)', purchaseId, l.variantId, l.qty, unitCost);
+      db.run('UPDATE product_variants SET cost_fils = ? WHERE id = ?', weightedCost(v.qty_on_hand, v.cost_fils, l.qty, unitCost), l.variantId);
+      applyMovement(db, actor, { variantId: l.variantId, qtyChange: l.qty, reason: 'receive', refType: 'purchase', refId: purchaseId, unitCostFils: unitCost });
     }
     audit(db, actor, { action: 'stock.receive', entity: 'purchase', entityId: purchaseId, after: { lines: lines.length, units: lines.reduce((s, l) => s + l.qty, 0), totalCostFils: total } });
     return purchaseId;

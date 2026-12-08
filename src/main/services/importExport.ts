@@ -94,7 +94,8 @@ interface ParsedRow {
   brand: string;
   size: string;
   color: string;
-  costFils: number;
+  /** Null when the file has no cost for this row: existing costs are kept, new items start at 0. */
+  costFils: number | null;
   priceFils: number;
   qty: number;
   reorder: number;
@@ -139,8 +140,8 @@ function analyse(db: Db, csv: string): { parsed: ParsedRow[]; results: ImportRow
     if (!category) { fail('Category is missing.'); continue; }
     const price = parseMoney(get('price'));
     if (price === null || price < 0) { fail('Price is missing or not a number.'); continue; }
-    const cost = get('cost') ? parseMoney(get('cost')) : 0;
-    if (cost === null || cost < 0) { fail('Cost is not a number.'); continue; }
+    const cost = get('cost') ? parseMoney(get('cost')) : null;
+    if (get('cost') && (cost === null || cost < 0)) { fail('Cost is not a number.'); continue; }
     const qty = get('qty') ? Number(get('qty')) : 0;
     if (!Number.isSafeInteger(qty) || qty < 0) { fail('Quantity must be a whole number, 0 or more.'); continue; }
     const reorder = get('reorder_level') ? Number(get('reorder_level')) : 0;
@@ -155,6 +156,20 @@ function analyse(db: Db, csv: string): { parsed: ParsedRow[]; results: ImportRow
     results.push({ line, ok: true, action: existing ? 'update' : 'create', barcode: barcode ?? undefined });
   }
   return { parsed, results, newCategories: [...newCategories] };
+}
+
+/** Whether applying this file would change prices or costs of existing items (for permission checks). */
+export function importChanges(db: Db, csv: string): { price: boolean; cost: boolean } {
+  const { parsed } = analyse(db, csv);
+  let price = false;
+  let cost = false;
+  for (const row of parsed) {
+    if (!row.existingVariantId) continue;
+    const v = db.get<{ price_fils: number; cost_fils: number }>('SELECT price_fils, cost_fils FROM product_variants WHERE id = ?', row.existingVariantId)!;
+    if (v.price_fils !== row.priceFils) price = true;
+    if (row.costFils !== null && v.cost_fils !== row.costFils) cost = true;
+  }
+  return { price, cost };
 }
 
 export function previewImport(db: Db, csv: string): ImportPreview {
@@ -190,14 +205,10 @@ export function applyImport(db: Db, actor: Actor, csv: string, opts: { keepCost:
           'UPDATE products SET name_en = ?, name_ar = ?, category_id = ?, type = ?, brand = ? WHERE id = ?',
           row.nameEn || row.nameAr, row.nameAr || row.nameEn, catId, row.type, row.brand, v.product_id,
         );
-        db.run(
-          opts.keepCost
-            ? 'UPDATE product_variants SET size = ?, color = ?, price_fils = ?, reorder_level = ? WHERE id = ?'
-            : 'UPDATE product_variants SET size = ?, color = ?, price_fils = ?, reorder_level = ?, cost_fils = ? WHERE id = ?',
-          ...(opts.keepCost
-            ? [row.size, row.color, row.priceFils, row.reorder, row.existingVariantId]
-            : [row.size, row.color, row.priceFils, row.reorder, row.costFils, row.existingVariantId]),
-        );
+        db.run('UPDATE product_variants SET size = ?, color = ?, price_fils = ?, reorder_level = ? WHERE id = ?', row.size, row.color, row.priceFils, row.reorder, row.existingVariantId);
+        if (!opts.keepCost && row.costFils !== null) {
+          db.run('UPDATE product_variants SET cost_fils = ? WHERE id = ?', row.costFils, row.existingVariantId);
+        }
         continue;
       }
       const key = [catId, (row.nameEn || row.nameAr).toLowerCase(), row.type.toLowerCase(), row.brand.toLowerCase()].join('|');
@@ -209,7 +220,7 @@ export function applyImport(db: Db, actor: Actor, csv: string, opts: { keepCost:
         ).lastInsertRowid;
         productIds.set(key, productId);
       }
-      const cost = opts.keepCost ? 0 : row.costFils;
+      const cost = opts.keepCost ? 0 : row.costFils ?? 0;
       const variantId = db.run(
         'INSERT INTO product_variants (product_id, size, color, barcode, cost_fils, price_fils, reorder_level) VALUES (?, ?, ?, ?, ?, ?, ?)',
         productId, row.size, row.color, row.barcode ?? nextInternalBarcode(db), cost, row.priceFils, row.reorder,

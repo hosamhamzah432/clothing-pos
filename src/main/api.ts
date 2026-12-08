@@ -28,7 +28,7 @@ import {
   setProductActive,
 } from './services/catalog.ts';
 import { adjustStock, listMovements, receiveStock } from './services/stock.ts';
-import { applyImport, exportItemsCsv, previewImport } from './services/importExport.ts';
+import { applyImport, exportItemsCsv, importChanges, previewImport } from './services/importExport.ts';
 
 /** Things only the Electron shell can do (file dialogs, disk), injected so the API stays testable. */
 export interface Platform {
@@ -256,7 +256,7 @@ export class Api {
       },
       'inv.receive': (a) => {
         const actor = this.guard('stock.receive', a.approvalCode);
-        return { purchaseId: receiveStock(db_, actor, a) };
+        return { purchaseId: receiveStock(db_, actor, a, { useCurrentCost: !this.canSeeCost() }) };
       },
       'inv.adjust': (a) => {
         const actor = this.guard('stock.adjust', a.approvalCode);
@@ -275,8 +275,14 @@ export class Api {
         return previewImport(db_, String(a.csv ?? ''));
       },
       'inv.importApply': (a) => {
-        const actor = this.guard('inventory.import', a.approvalCode);
-        return applyImport(db_, actor, String(a.csv ?? ''), { keepCost: !this.canSeeCost() });
+        const csv = String(a.csv ?? '');
+        let actor = this.guard('inventory.import', a.approvalCode);
+        // Changing prices or costs of existing items needs the same permission as editing them by hand.
+        const canSeeCost = this.canSeeCost();
+        const changes = importChanges(db_, csv);
+        if (changes.price) actor = { ...actor, ...this.approverOf('product.edit_price', a.approvalCode) };
+        if (changes.cost && canSeeCost) actor = { ...actor, ...this.approverOf('product.edit_cost', a.approvalCode) };
+        return applyImport(db_, actor, csv, { keepCost: !canSeeCost });
       },
       'labels.print': async (a) => {
         this.guard('barcode.print_labels', a.approvalCode);
