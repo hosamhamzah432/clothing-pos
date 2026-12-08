@@ -2,5 +2,41 @@
 
 Offline-first point-of-sale desktop app for a clothing store, in English and Arabic.
 
-- Architecture and data model: [ARCHITECTURE.md](ARCHITECTURE.md)
-- Status: Phase 0 (architecture) approved; Phase 1 (foundation) next.
+- Architecture, data model and build phases: [ARCHITECTURE.md](ARCHITECTURE.md)
+
+## Getting the app
+
+Every push to `main` builds a Windows installer on GitHub Actions.
+Open the **Actions** tab → latest **Build Windows installer** run → **Artifacts** → download
+`Clothing-POS-Windows-Installer`, unzip it, and run `Clothing-POS-Setup-x.y.z.exe`.
+
+The installer is not code-signed yet, so Windows SmartScreen may warn the first time:
+choose **More info → Run anyway**.
+
+## Development
+
+Requires Node.js 22.
+
+```bash
+npm install
+npm test          # unit tests (business rules, permissions, money math)
+npm run typecheck
+npm start         # build and open the app
+npm run dist      # build the Windows installer into release/
+```
+
+Data is stored in `%APPDATA%/Clothing POS/data/` (`pos.db` plus `assets/`).
+
+## Status
+
+- [x] Phase 0 — architecture
+- [x] Phase 1 — foundation: setup, sign-in with codes, staff, roles and permission matrix,
+      approval codes, privacy-view and duress codes, activity log, English/Arabic, themes, logo
+- [ ] Phase 2 — inventory
+- [ ] Phase 3 — checkout
+- [ ] Phase 4 — printing
+- [ ] Phase 5 — reports & expenses
+- [ ] Phase 6 — stock counts & discrepancy checks
+- [ ] Phase 7 — backups
+- [ ] Phase 8 — phone dashboard
+- [ ] Phase 9 — polish & installer

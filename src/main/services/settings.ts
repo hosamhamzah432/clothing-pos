@@ -1,0 +1,116 @@
+import type { Db } from '../db/db.ts';
+import { NOW_SQL } from '../db/db.ts';
+import type { AppSettings, SettingsKey } from '../../shared/types.ts';
+import { DEFAULT_SETTINGS } from '../../shared/types.ts';
+import { invalid } from './errors.ts';
+import { audit, type Actor } from './audit.ts';
+import { newSecret } from '../security/codes.ts';
+
+const PUBLIC_KEYS: readonly SettingsKey[] = ['store', 'appearance', 'region', 'security'];
+const INTERNAL_PREFIX = '_';
+
+function read<T>(db: Db, key: string): T | undefined {
+  const row = db.get<{ value_json: string }>('SELECT value_json FROM settings WHERE key = ?', key);
+  return row ? (JSON.parse(row.value_json) as T) : undefined;
+}
+
+function write(db: Db, key: string, value: unknown): void {
+  db.run(
+    `INSERT INTO settings (key, value_json) VALUES (?, ?)
+     ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = ${NOW_SQL}`,
+    key,
+    JSON.stringify(value),
+  );
+}
+
+export function getSettings(db: Db): AppSettings {
+  const out = structuredClone(DEFAULT_SETTINGS);
+  for (const key of PUBLIC_KEYS) {
+    const stored = read<object>(db, key);
+    if (stored) Object.assign(out[key], stored);
+  }
+  out.region.currency = { ...DEFAULT_SETTINGS.region.currency, ...out.region.currency };
+  return out;
+}
+
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+function validate<K extends SettingsKey>(key: K, value: AppSettings[K]): AppSettings[K] {
+  switch (key) {
+    case 'store': {
+      const v = value as AppSettings['store'];
+      const clean = {
+        name: String(v.name ?? '').trim().slice(0, 80),
+        nameAr: String(v.nameAr ?? '').trim().slice(0, 80),
+        address: String(v.address ?? '').trim().slice(0, 200),
+        addressAr: String(v.addressAr ?? '').trim().slice(0, 200),
+        phone: String(v.phone ?? '').trim().slice(0, 40),
+        taxNumber: String(v.taxNumber ?? '').trim().slice(0, 40),
+      };
+      if (!clean.name && !clean.nameAr) throw invalid('Store name is required.');
+      return clean as AppSettings[K];
+    }
+    case 'appearance': {
+      const v = value as AppSettings['appearance'];
+      if (typeof v.themeId !== 'string' || !/^[a-z0-9-]{1,40}$/.test(v.themeId)) throw invalid('Unknown theme.');
+      if (v.accent !== null && !HEX.test(String(v.accent))) throw invalid('Accent must be a color like #2E5AAC.');
+      return { themeId: v.themeId, accent: v.accent } as AppSettings[K];
+    }
+    case 'region': {
+      const v = value as AppSettings['region'];
+      if (v.language !== 'en' && v.language !== 'ar') throw invalid('Language must be English or Arabic.');
+      if (v.digits !== 'western' && v.digits !== 'arabic') throw invalid('Unknown digit style.');
+      const c = v.currency;
+      if (!c || ![0, 1, 2, 3].includes(c.decimals)) throw invalid('Decimal places must be 0 to 3.');
+      if (!String(c.symbol).trim() || String(c.symbol).length > 6) throw invalid('Currency symbol is required.');
+      if (c.symbolPosition !== 'before' && c.symbolPosition !== 'after') throw invalid('Unknown symbol position.');
+      return {
+        language: v.language,
+        digits: v.digits,
+        currency: {
+          decimals: c.decimals,
+          symbol: String(c.symbol).trim(),
+          symbolAr: String(c.symbolAr ?? c.symbol).trim().slice(0, 6),
+          symbolPosition: c.symbolPosition,
+        },
+      } as AppSettings[K];
+    }
+    case 'security': {
+      const v = value as AppSettings['security'];
+      const m = Number(v.idleLockMinutes);
+      if (!Number.isInteger(m) || m < 0 || m > 240) throw invalid('Auto-lock must be 0–240 minutes (0 turns it off).');
+      return { idleLockMinutes: m } as AppSettings[K];
+    }
+    default:
+      throw invalid('Unknown setting.');
+  }
+}
+
+export function updateSettings<K extends SettingsKey>(db: Db, actor: Actor, key: K, value: AppSettings[K]): AppSettings {
+  if (!PUBLIC_KEYS.includes(key)) throw invalid('Unknown setting.');
+  const clean = validate(key, value);
+  db.tx(() => {
+    const before = getSettings(db)[key];
+    write(db, key, clean);
+    audit(db, actor, { action: `settings.${key}`, entity: 'settings', entityId: key, before, after: clean });
+  });
+  return getSettings(db);
+}
+
+/** Settings the app uses internally and never sends to the screen. */
+export function getInternal<T>(db: Db, key: string): T | undefined {
+  return read<T>(db, INTERNAL_PREFIX + key);
+}
+
+export function setInternal(db: Db, key: string, value: unknown): void {
+  write(db, INTERNAL_PREFIX + key, value);
+}
+
+export function installSecret(db: Db): string {
+  let secret = getInternal<string>(db, 'install_secret');
+  if (!secret) {
+    secret = newSecret();
+    setInternal(db, 'install_secret', secret);
+  }
+  return secret;
+}

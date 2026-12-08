@@ -1,0 +1,155 @@
+import type { Db } from '../db/db.ts';
+import { NOW_SQL } from '../db/db.ts';
+import type { Language, Session, SessionMode } from '../../shared/types.ts';
+import type { ActionKey } from '../../shared/permissions.ts';
+import { codeLookup, isValidCode, verifyCode } from '../security/codes.ts';
+import { installSecret } from './settings.ts';
+import { AppError } from './errors.ts';
+import { addAlert, audit } from './audit.ts';
+import { roleLevel } from './roles.ts';
+
+const FREE_ATTEMPTS = 5;
+const BASE_LOCK_MS = 30_000;
+const MAX_LOCK_MS = 15 * 60_000;
+
+interface UserAuthRow {
+  id: number;
+  name: string;
+  code_hash: string;
+  language: Language;
+  role_id: number;
+  role_key: string | null;
+  role_name_en: string;
+  role_name_ar: string;
+  is_admin: number;
+}
+
+const SELECT_AUTH = `
+  SELECT u.id, u.name, u.code_hash, u.language, u.role_id, r.key AS role_key,
+         r.name_en AS role_name_en, r.name_ar AS role_name_ar, r.is_admin
+    FROM users u JOIN roles r ON r.id = u.role_id`;
+
+export interface AuthOptions {
+  now?: () => number;
+  device?: 'till' | 'remote';
+}
+
+/**
+ * Signing in by code, approvals, and the wrong-code lockout.
+ * One instance per device (the till, or the remote server), so each has its own lockout.
+ */
+export class Auth {
+  private failures = 0;
+  private lockedUntil = 0;
+  private readonly db: Db;
+  private readonly now: () => number;
+  private readonly device: 'till' | 'remote';
+
+  constructor(db: Db, opts: AuthOptions = {}) {
+    this.db = db;
+    this.now = opts.now ?? Date.now;
+    this.device = opts.device ?? 'till';
+  }
+
+  private checkLock(): void {
+    const wait = this.lockedUntil - this.now();
+    if (wait > 0) {
+      throw new AppError('locked', 'Too many wrong codes. Try again shortly.', { retryAfterMs: wait });
+    }
+  }
+
+  private fail(kind: 'login' | 'approval'): never {
+    this.failures++;
+    audit(this.db, { userId: null, device: this.device }, { action: `auth.failed_${kind}`, after: { attempt: this.failures } });
+    if (this.failures >= FREE_ATTEMPTS) {
+      const lockMs = Math.min(BASE_LOCK_MS * 2 ** (this.failures - FREE_ATTEMPTS), MAX_LOCK_MS);
+      this.lockedUntil = this.now() + lockMs;
+      addAlert(this.db, 'failed_codes', { attempts: this.failures, device: this.device });
+      throw new AppError('locked', 'Too many wrong codes. Try again shortly.', { retryAfterMs: lockMs });
+    }
+    throw new AppError(kind === 'login' ? 'invalid_code' : 'approval_invalid', 'That code is not right.');
+  }
+
+  private findUser(code: string): UserAuthRow | undefined {
+    const lookup = codeLookup(installSecret(this.db), code);
+    const u = this.db.get<UserAuthRow>(`${SELECT_AUTH} WHERE u.code_lookup = ? AND u.is_active = 1`, lookup);
+    return u && verifyCode(code, u.code_hash) ? u : undefined;
+  }
+
+  private findSpecial(code: string): SessionMode | undefined {
+    const lookup = codeLookup(installSecret(this.db), code);
+    const s = this.db.get<{ kind: 'privacy' | 'duress'; code_hash: string }>(
+      'SELECT kind, code_hash FROM special_codes WHERE code_lookup = ? AND is_enabled = 1',
+      lookup,
+    );
+    return s && verifyCode(code, s.code_hash) ? s.kind : undefined;
+  }
+
+  login(code: string): Session {
+    this.checkLock();
+    if (!isValidCode(code)) this.fail('login');
+
+    let user = this.findUser(code);
+    let mode: SessionMode = 'normal';
+    if (!user) {
+      const special = this.findSpecial(code);
+      if (special) {
+        mode = special;
+        // Special codes open the app as the store's first active admin.
+        user = this.db.get<UserAuthRow>(`${SELECT_AUTH} WHERE u.is_active = 1 AND r.is_admin = 1 ORDER BY u.id LIMIT 1`);
+      }
+    }
+    if (!user) this.fail('login');
+
+    this.failures = 0;
+    this.lockedUntil = 0;
+    return this.db.tx(() => {
+      const { lastInsertRowid: sessionId } = this.db.run(
+        'INSERT INTO sessions (user_id, mode, device) VALUES (?, ?, ?)',
+        user.id,
+        mode,
+        this.device,
+      );
+      this.db.run(`UPDATE users SET last_login_at = ${NOW_SQL} WHERE id = ?`, user.id);
+      const started = this.db.get<{ started_at: string }>('SELECT started_at FROM sessions WHERE id = ?', sessionId);
+      audit(this.db, { userId: user.id, mode, device: this.device }, { action: `auth.login_${mode}`, entity: 'session', entityId: sessionId });
+      if (mode === 'duress') {
+        addAlert(this.db, 'duress', { sessionId, device: this.device });
+      }
+      return {
+        id: sessionId,
+        userId: user.id,
+        userName: user.name,
+        roleId: user.role_id,
+        roleKey: user.role_key,
+        roleNameEn: user.role_name_en,
+        roleNameAr: user.role_name_ar,
+        isAdmin: user.is_admin === 1,
+        mode,
+        language: user.language,
+        startedAt: started?.started_at ?? new Date(this.now()).toISOString(),
+      };
+    });
+  }
+
+  logout(session: Session): void {
+    this.db.tx(() => {
+      this.db.run(`UPDATE sessions SET ended_at = ${NOW_SQL} WHERE id = ? AND ended_at IS NULL`, session.id);
+      audit(this.db, { userId: session.userId, mode: session.mode, device: this.device }, { action: 'auth.logout', entity: 'session', entityId: session.id });
+    });
+  }
+
+  /** Confirms an approval code: it must belong to an active person whose role may do the action outright. */
+  approve(code: string, action: ActionKey): { approverId: number; approverName: string } {
+    this.checkLock();
+    if (!isValidCode(code)) this.fail('approval');
+    const user = this.findUser(code);
+    if (!user) this.fail('approval');
+    const level = roleLevel(this.db, { id: user.role_id, key: user.role_key, isAdmin: user.is_admin === 1 }, action);
+    if (level !== 'allowed') {
+      throw new AppError('approval_invalid', 'That person cannot approve this action.', { action });
+    }
+    this.failures = 0;
+    return { approverId: user.id, approverName: user.name };
+  }
+}

@@ -1,0 +1,95 @@
+import { useEffect, useState } from 'react';
+import { useApp } from '../AppContext.tsx';
+import { Icon } from '../components/Icon.tsx';
+import { callRaw } from '../api.ts';
+import { StoreMark } from './Login.tsx';
+import { ComingSoon } from './ComingSoon.tsx';
+import { Settings } from './settings/Settings.tsx';
+import type { MessageKey } from '../i18n/i18n.ts';
+
+type Page = 'sell' | 'inventory' | 'reports' | 'expenses' | 'settings';
+const PAGES: { id: Page; label: MessageKey }[] = [
+  { id: 'sell', label: 'nav.sell' },
+  { id: 'inventory', label: 'nav.inventory' },
+  { id: 'reports', label: 'nav.reports' },
+  { id: 'expenses', label: 'nav.expenses' },
+  { id: 'settings', label: 'nav.settings' },
+];
+
+/** Keeps the session alive while people use the till, and returns to sign-in when it locks. */
+function useIdleLock() {
+  const { refresh } = useApp();
+  useEffect(() => {
+    let last = 0;
+    const touch = async () => {
+      const r = await callRaw('session.touch', undefined);
+      if (r.ok && !r.data.session) await refresh();
+    };
+    const onActivity = () => {
+      const now = Date.now();
+      if (now - last > 20_000) {
+        last = now;
+        void touch();
+      }
+    };
+    window.addEventListener('pointerdown', onActivity);
+    window.addEventListener('keydown', onActivity);
+    // Checks whether the idle time has passed even when nobody touches the screen.
+    const id = window.setInterval(async () => {
+      const r = await callRaw('app.status', undefined);
+      if (r.ok && !r.data.session) await refresh();
+    }, 30_000);
+    return () => {
+      window.removeEventListener('pointerdown', onActivity);
+      window.removeEventListener('keydown', onActivity);
+      window.clearInterval(id);
+    };
+  }, [refresh]);
+}
+
+export function Shell() {
+  const { t, status, setStatus, run, language, setLanguage } = useApp();
+  const [page, setPage] = useState<Page>('sell');
+  const session = status.session!;
+  useIdleLock();
+
+  return (
+    <div className="shell">
+      <nav className="rail" aria-label={t('app.name')}>
+        <div className="selvedge" aria-hidden="true" />
+        <StoreMark size="sm" />
+        <ul className="rail-nav">
+          {PAGES.map((p) => (
+            <li key={p.id}>
+              <button type="button" className={page === p.id ? 'rail-item on' : 'rail-item'} aria-current={page === p.id ? 'page' : undefined} onClick={() => setPage(p.id)}>
+                <Icon name={p.id} />
+                <span>{t(p.label)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="rail-foot">
+          <div className="rail-user">
+            <span className="rail-user-name">{session.userName}</span>
+            <span className="rail-user-role">{language === 'ar' ? session.roleNameAr : session.roleNameEn}</span>
+          </div>
+          <button type="button" className="rail-item" onClick={() => setLanguage(language === 'ar' ? 'en' : 'ar')}>
+            <Icon name="globe" />
+            <span>{t('nav.switchLanguage')}</span>
+          </button>
+          <button type="button" className="rail-item" onClick={async () => setStatus(await run('auth.logout', undefined))}>
+            <Icon name="lock" />
+            <span>{t('nav.lock')}</span>
+          </button>
+        </div>
+      </nav>
+      <div className="content">
+        {page === 'sell' && <ComingSoon phase={3} textKey="soon.sell" />}
+        {page === 'inventory' && <ComingSoon phase={2} textKey="soon.inventory" />}
+        {page === 'reports' && <ComingSoon phase={5} textKey="soon.reports" />}
+        {page === 'expenses' && <ComingSoon phase={5} textKey="soon.expenses" />}
+        {page === 'settings' && <Settings />}
+      </div>
+    </div>
+  );
+}
