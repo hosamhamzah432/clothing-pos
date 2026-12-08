@@ -35,6 +35,7 @@ import {
   analyseSale,
   checkCredit,
   completeSale,
+  getRefundReceipt,
   createRefund,
   getReceipt,
   holdSale,
@@ -48,6 +49,7 @@ import {
 import type { PosProduct, RecentSale } from '../shared/api.ts';
 import { randomUUID } from 'node:crypto';
 import { scopeKey } from '../shared/sales.ts';
+import { buildReceiptHtml, type PrintSettings, type ReceiptDoc } from '../shared/receipt.ts';
 import { applyImport, exportItemsCsv, importChanges, previewImport } from './services/importExport.ts';
 
 /** Things only the Electron shell can do (file dialogs, disk), injected so the API stays testable. */
@@ -58,6 +60,11 @@ export interface Platform {
   removeLogo(): void;
   /** Shows the system print dialog for an HTML page (barcode labels). */
   printHtml(html: string): Promise<boolean>;
+  /** Receipt printer. */
+  printers(): Promise<{ name: string; isDefault: boolean }[]>;
+  printReceipt(html: string, settings: PrintSettings, opts: { openDrawer: boolean }): Promise<void>;
+  openDrawer(settings: PrintSettings): Promise<void>;
+  savePdf(html: string, paperWidthMm: 80 | 58, fileName: string): Promise<string | null>;
 }
 
 const SETTINGS_ACTION: Record<SettingsKey, ActionKey> = {
@@ -66,6 +73,8 @@ const SETTINGS_ACTION: Record<SettingsKey, ActionKey> = {
   region: 'settings.language',
   security: 'settings.store',
   sales: 'settings.store',
+  printer: 'hardware.configure',
+  receipt: 'settings.receipt',
 };
 
 type Handler<M extends ApiMethod> = (args: ApiArgs<M>) => ApiReturn<M> | Promise<ApiReturn<M>>;
@@ -362,11 +371,14 @@ export class Api {
         const actor = this.guard('shift.open', a.approvalCode);
         return { shift: openShift(db_, actor, a.openingCashFils) };
       },
-      'shift.cash': (a) => {
+      'shift.cash': async (a) => {
         const action: ActionKey =
           a.kind === 'pay_in' ? 'cash.pay_in' : a.kind === 'pay_out' ? 'cash.pay_out' : a.kind === 'cash_back' ? 'cash.back' : 'cash.open_drawer_no_sale';
         const actor = this.guard(action, a.approvalCode);
         recordCashMovement(db_, actor, a.kind, Number(a.amountFils) || 0, a.reason);
+        // Cash going in or out of the drawer opens it, when a printer with a drawer is set up.
+        const ps = this.printSettings();
+        if (ps.transport !== 'none') await this.platform.openDrawer(ps).catch(() => undefined);
         return { ok: true as const };
       },
       'shift.report': (a) => {
@@ -488,6 +500,56 @@ export class Api {
         return listQuickButtons(db_, true);
       },
 
+      // ---------- Printing ----------
+      'print.printers': () => {
+        this.anyOf(['hardware.configure', 'hardware.test_print']);
+        return this.platform.printers();
+      },
+      'print.test': async (a) => {
+        this.guard('hardware.test_print', a.approvalCode);
+        await this.print({ kind: 'test' }, false);
+        return { ok: true as const };
+      },
+      'print.sale': async (a) => {
+        const s = this.requireSession();
+        const saleId = Number(a.saleId);
+        const sale = db_.get<{ print_count: number; cashier_id: number; status: string; has_cash: number }>(
+          `SELECT print_count, cashier_id, status, EXISTS (SELECT 1 FROM payments p WHERE p.sale_id = sales.id AND p.method = 'cash') AS has_cash FROM sales WHERE id = ?`,
+          saleId,
+        );
+        if (!sale) throw new AppError('not_found', 'Sale not found.');
+        // The receipt for a sale just made is free; any later copy is a reprint.
+        const first = sale.print_count === 0 && sale.cashier_id === s.userId;
+        if (!first) this.guard('sale.reprint_receipt', a.approvalCode);
+        const settings = getSettings(db_);
+        const drawer = first && sale.has_cash === 1 && settings.printer.openDrawerOnCash && sale.status === 'completed';
+        db_.run('UPDATE sales SET print_count = print_count + 1 WHERE id = ?', saleId);
+        if (!a.receipt) {
+          if (drawer) await this.platform.openDrawer(this.printSettings());
+          return { printed: false, drawer };
+        }
+        const receipt = getReceipt(db_, { saleId }, settings.sales.returnDays, this.now());
+        await this.print({ kind: 'sale', receipt, copy: !first }, drawer);
+        return { printed: true, drawer };
+      },
+      'print.salePdf': async (a) => {
+        this.anyOf(['sale.reprint_receipt', 'sale.create']);
+        const receipt = getReceipt(db_, { saleId: Number(a.saleId) }, getSettings(db_).sales.returnDays, this.now());
+        const html = this.receiptHtml({ kind: 'sale', receipt });
+        return { path: await this.platform.savePdf(html, this.printSettings().paperWidthMm, `receipt-${receipt.receiptNo}.pdf`) };
+      },
+      'print.refund': async (a) => {
+        this.anyOf(['refund.create', 'exchange.create']);
+        await this.print({ kind: 'refund', refund: getRefundReceipt(db_, Number(a.refundNo)) }, false);
+        return { ok: true as const };
+      },
+      'print.shift': async (a) => {
+        this.guard('shift.x_report', a.approvalCode);
+        const report = shiftReport(db_, Number(a.shiftId));
+        await this.print({ kind: 'shift', report, final: report.closedAt !== null }, false);
+        return { ok: true as const };
+      },
+
       'labels.print': async (a) => {
         this.guard('barcode.print_labels', a.approvalCode);
         const html = String(a.html ?? '');
@@ -522,6 +584,28 @@ export class Api {
   private approverOf(action: ActionKey, approvalCode?: string | null): { approverId?: number | null } {
     const a = this.guard(action, approvalCode);
     return a.approverId ? { approverId: a.approverId } : {};
+  }
+
+  private printSettings(): PrintSettings {
+    const s = getSettings(this.db);
+    return { ...s.printer, ...s.receipt };
+  }
+
+  private receiptHtml(doc: ReceiptDoc): string {
+    const s = getSettings(this.db);
+    return buildReceiptHtml(doc, { ...s.receipt, paperWidthMm: s.printer.paperWidthMm }, {
+      store: s.store,
+      logoDataUrl: this.platform.readLogoDataUrl(),
+      currency: s.region.currency,
+      digits: s.region.digits,
+      now: new Date(this.now()).toISOString(),
+    });
+  }
+
+  private print(doc: ReceiptDoc, openDrawer: boolean): Promise<void> {
+    return this.platform.printReceipt(this.receiptHtml(doc), this.printSettings(), { openDrawer }).catch((e: unknown) => {
+      throw new AppError('conflict', e instanceof Error ? e.message : 'The printer did not print.');
+    });
   }
 
   /** The till: anyone who may make sales. */

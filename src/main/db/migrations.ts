@@ -376,6 +376,10 @@ export const MIGRATIONS: readonly string[] = [
     ('0.5', '0.5', 500, 1), ('1', '1', 1000, 2), ('1.5', '1.5', 1500, 3), ('2', '2', 2000, 4),
     ('2.5', '2.5', 2500, 5), ('3', '3', 3000, 6), ('5', '5', 5000, 7), ('10', '10', 10000, 8);
   `,
+  // 5 — printing: how many times each receipt was printed (reprints need permission)
+  `
+  ALTER TABLE sales ADD COLUMN print_count INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export function migrate(db: Db): { from: number; to: number } {

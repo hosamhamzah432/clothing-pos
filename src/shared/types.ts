@@ -2,6 +2,8 @@ import type { CurrencyFormat, Digits } from './money.ts';
 import { DEFAULT_CURRENCY } from './money.ts';
 import type { SalesSettings } from './sales.ts';
 import { DEFAULT_SALES_SETTINGS } from './sales.ts';
+import type { PrintSettings } from './receipt.ts';
+import { DEFAULT_PRINT_SETTINGS } from './receipt.ts';
 import type { ActionKey, Level } from './permissions.ts';
 
 export type Language = 'en' | 'ar';
@@ -53,6 +55,10 @@ export interface AppSettings {
   region: RegionSettings;
   security: SecuritySettings;
   sales: SalesSettings;
+  /** The receipt printer and how to reach it. */
+  printer: Omit<PrintSettings, 'blocks' | 'language'>;
+  /** What the receipt looks like. */
+  receipt: Pick<PrintSettings, 'blocks' | 'language'>;
 }
 
 export type SettingsKey = keyof AppSettings;
@@ -63,6 +69,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   region: { language: 'en', digits: 'western', currency: DEFAULT_CURRENCY },
   security: { idleLockMinutes: 5 },
   sales: DEFAULT_SALES_SETTINGS,
+  printer: (({ blocks: _b, language: _l, ...rest }) => rest)(DEFAULT_PRINT_SETTINGS),
+  receipt: { blocks: DEFAULT_PRINT_SETTINGS.blocks, language: DEFAULT_PRINT_SETTINGS.language },
 };
 
 export interface PrivacyConfig {

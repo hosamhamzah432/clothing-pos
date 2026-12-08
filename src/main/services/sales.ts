@@ -15,6 +15,7 @@ import type {
   SalesSettings,
 } from '../../shared/sales.ts';
 import { PAYMENT_METHODS, linesOverLimit, priceCart, refundShare, scopeKey } from '../../shared/sales.ts';
+import type { RefundReceipt } from '../../shared/receipt.ts';
 import { AppError, invalid } from './errors.ts';
 import { audit, type Actor } from './audit.ts';
 import { applyMovement } from './stock.ts';
@@ -432,4 +433,23 @@ export function saveQuickButton(
     }
     audit(db, actor, { action: 'settings.quick_buttons', entity: 'quick_button', entityId: input.id, after: { labelEn, amountFils: input.amountFils, isActive: input.isActive } });
   });
+}
+
+export function getRefundReceipt(db: Db, refundNo: number): RefundReceipt {
+  const r = db.get<{ id: number; refund_no: number; created_at: string; receipt_no: number; name: string; method: PaymentMethod; total_fils: number; code: string | null; reason: string }>(
+    `SELECT r.id, r.refund_no, r.created_at, s.receipt_no, u.name, r.method, r.total_fils, c.code, r.reason
+       FROM refunds r JOIN sales s ON s.id = r.sale_id JOIN users u ON u.id = r.user_id LEFT JOIN credit_notes c ON c.id = r.credit_note_id
+      WHERE r.refund_no = ?`,
+    refundNo,
+  );
+  if (!r) throw new AppError('not_found', 'Return not found.');
+  const lines = db.all<{ name_en: string; name_ar: string; size: string; color: string; qty: number; amount_fils: number }>(
+    'SELECT i.name_en, i.name_ar, i.size, i.color, ri.qty, ri.amount_fils FROM refund_items ri JOIN sale_items i ON i.id = ri.sale_item_id WHERE ri.refund_id = ? ORDER BY ri.id',
+    r.id,
+  );
+  return {
+    refundNo: r.refund_no, createdAt: r.created_at, saleReceiptNo: r.receipt_no, userName: r.name, method: r.method,
+    totalFils: r.total_fils, creditCode: r.code, reason: r.reason,
+    lines: lines.map((l) => ({ nameEn: l.name_en, nameAr: l.name_ar, size: l.size, color: l.color, qty: l.qty, amountFils: l.amount_fils })),
+  };
 }

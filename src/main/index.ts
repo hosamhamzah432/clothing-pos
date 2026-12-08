@@ -7,6 +7,7 @@ import { wrapDb, type RawDatabase } from './db/db.ts';
 import { migrate } from './db/migrations.ts';
 import { Api, type Platform } from './api.ts';
 import type { ApiMethod } from '../shared/api.ts';
+import { listPrinters, openCashDrawer, printReceipt, saveReceiptPdf } from './printing/printer.ts';
 
 const LOGO_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
@@ -45,6 +46,10 @@ function createPlatform(dir: string): Platform {
     version: app.getVersion(),
     readLogoDataUrl,
     removeLogo,
+    printers: () => listPrinters(mainWindow),
+    printReceipt: (html, settings, opts) => printReceipt(html, settings, opts),
+    openDrawer: (settings) => openCashDrawer(settings),
+    savePdf: (html, paper, fileName) => saveReceiptPdf(mainWindow, html, paper, fileName),
     async printHtml(html) {
       const file = path.join(os.tmpdir(), `clothing-pos-print-${process.pid}-${Date.now()}.html`);
       fs.writeFileSync(file, html, 'utf8');

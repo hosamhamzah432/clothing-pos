@@ -1,0 +1,124 @@
+import { BrowserWindow, dialog } from 'electron';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type { PrintSettings } from '../../shared/receipt.ts';
+import { printableWidthMm } from '../../shared/receipt.ts';
+import { bgraToMono, concat, dotsWide, ESC_DRAWER, ESC_INIT, receiptJob, type MonoImage } from './escpos.ts';
+import { sendToNetworkPrinter } from './network.ts';
+import { sendRawToWindowsPrinter } from './windowsRaw.ts';
+
+const CSS_PX_PER_MM = 96 / 25.4;
+
+async function withPage<T>(html: string, opts: { widthPx: number; zoom: number; offscreen: boolean }, fn: (win: BrowserWindow) => Promise<T>): Promise<T> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clothing-pos-print-'));
+  const file = path.join(dir, 'receipt.html');
+  fs.writeFileSync(file, html, 'utf8');
+  const win = new BrowserWindow({
+    show: false,
+    width: opts.widthPx,
+    height: 400,
+    useContentSize: true,
+    webPreferences: { offscreen: opts.offscreen, sandbox: true, contextIsolation: true, javascript: true, zoomFactor: opts.zoom },
+  });
+  try {
+    await win.loadFile(file);
+    return await fn(win);
+  } finally {
+    win.destroy();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function pageHeightCss(win: BrowserWindow): Promise<number> {
+  await win.webContents.executeJavaScript('document.fonts ? document.fonts.ready.then(() => 0) : 0');
+  return Number(await win.webContents.executeJavaScript('Math.ceil(document.documentElement.scrollHeight)')) || 400;
+}
+
+/** Renders the receipt at the printer's resolution and returns black-and-white dots. */
+export async function renderToDots(html: string, paperWidthMm: 80 | 58): Promise<MonoImage> {
+  const dots = dotsWide(paperWidthMm);
+  const zoom = dots / (printableWidthMm(paperWidthMm) * CSS_PX_PER_MM);
+  return withPage(html, { widthPx: dots, zoom, offscreen: true }, async (win) => {
+    // The printer's own margins are already outside the printable area: no page margin here.
+    await win.webContents.insertCSS('html, body { margin: 0 !important; } body { padding-left: 0; padding-right: 0; }');
+    const height = Math.ceil((await pageHeightCss(win)) * zoom);
+    win.setContentSize(dots, Math.min(height, 20_000));
+    await new Promise((r) => setTimeout(r, 150));
+    const image = await win.webContents.capturePage({ x: 0, y: 0, width: dots, height: Math.min(height, 20_000) });
+    const size = image.getSize();
+    return bgraToMono(new Uint8Array(image.toBitmap()), size.width, size.height);
+  });
+}
+
+/** Prints through the Windows printer driver (any printer, including A4 printers). */
+async function printWithDriver(html: string, s: PrintSettings): Promise<void> {
+  const widthPx = Math.round(s.paperWidthMm * CSS_PX_PER_MM);
+  await withPage(html, { widthPx, zoom: 1, offscreen: false }, async (win) => {
+    const heightMicrons = Math.max(Math.ceil(((await pageHeightCss(win)) / CSS_PX_PER_MM) * 1000) + 2000, 50_000);
+    await new Promise<void>((resolve, reject) => {
+      win.webContents.print(
+        {
+          silent: true,
+          deviceName: s.printerName || undefined,
+          printBackground: true,
+          copies: Math.max(1, Math.min(s.copies, 5)),
+          margins: { marginType: 'none' },
+          pageSize: { width: s.paperWidthMm * 1000, height: heightMicrons },
+        },
+        (ok, reason) => (ok ? resolve() : reject(new Error(reason || 'The printer did not accept the job.'))),
+      );
+    });
+  });
+}
+
+export async function printReceipt(html: string, s: PrintSettings, opts: { openDrawer: boolean }): Promise<void> {
+  switch (s.transport) {
+    case 'none':
+      throw new Error('No printer is set up. Choose one in Settings > Printer.');
+    case 'driver':
+      await printWithDriver(html, s);
+      if (opts.openDrawer && s.printerName) await sendRawToWindowsPrinter(s.printerName, concat([ESC_INIT, ESC_DRAWER])).catch(() => undefined);
+      return;
+    case 'network': {
+      if (!s.host) throw new Error('Enter the printer’s IP address in Settings > Printer.');
+      const job = receiptJob(await renderToDots(html, s.paperWidthMm), { copies: s.copies, cut: s.cut, drawer: opts.openDrawer });
+      return sendToNetworkPrinter(s.host, s.port || 9100, job);
+    }
+    case 'raw': {
+      if (!s.printerName) throw new Error('Choose the printer in Settings > Printer.');
+      const job = receiptJob(await renderToDots(html, s.paperWidthMm), { copies: s.copies, cut: s.cut, drawer: opts.openDrawer });
+      return sendRawToWindowsPrinter(s.printerName, job);
+    }
+  }
+}
+
+export async function openCashDrawer(s: PrintSettings): Promise<void> {
+  const pulse = concat([ESC_INIT, ESC_DRAWER]);
+  if (s.transport === 'network' && s.host) return sendToNetworkPrinter(s.host, s.port || 9100, pulse);
+  if ((s.transport === 'driver' || s.transport === 'raw') && s.printerName) return sendRawToWindowsPrinter(s.printerName, pulse);
+  throw new Error('The cash drawer opens through the receipt printer. Set up the printer first.');
+}
+
+export async function listPrinters(win: BrowserWindow | null): Promise<{ name: string; isDefault: boolean }[]> {
+  if (!win) return [];
+  const printers = await win.webContents.getPrintersAsync();
+  return printers.map((p) => ({ name: p.name, isDefault: Boolean((p as { isDefault?: boolean }).isDefault) }));
+}
+
+export async function saveReceiptPdf(parent: BrowserWindow | null, html: string, paperWidthMm: 80 | 58, fileName: string): Promise<string | null> {
+  const widthPx = Math.round(paperWidthMm * CSS_PX_PER_MM);
+  return withPage(html, { widthPx, zoom: 1, offscreen: false }, async (win) => {
+    const heightIn = (await pageHeightCss(win)) / 96 + 0.3;
+    const pdf = await win.webContents.printToPDF({
+      printBackground: true,
+      margins: { marginType: 'none' },
+      pageSize: { width: paperWidthMm / 25.4, height: Math.max(heightIn, 2) },
+    });
+    const options = { defaultPath: fileName, filters: [{ name: 'PDF', extensions: ['pdf'] }] };
+    const result = parent ? await dialog.showSaveDialog(parent, options) : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) return null;
+    fs.writeFileSync(result.filePath, pdf);
+    return result.filePath;
+  });
+}

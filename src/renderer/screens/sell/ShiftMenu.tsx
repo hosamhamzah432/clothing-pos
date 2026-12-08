@@ -7,7 +7,7 @@ import { Modal } from '../../components/Modal.tsx';
 import { Field } from '../../components/Field.tsx';
 import { MoneyInput } from '../../components/MoneyInput.tsx';
 import type { MessageKey } from '../../i18n/i18n.ts';
-import { ReceiptView } from './ReceiptDialog.tsx';
+import { ReceiptActions, ReceiptView } from './ReceiptDialog.tsx';
 
 type CashKind = 'pay_in' | 'pay_out' | 'cash_back' | 'no_sale';
 type Open = { kind: 'cash'; cash: CashKind } | { kind: 'x' } | { kind: 'recent' } | { kind: 'close' } | null;
@@ -123,6 +123,21 @@ export function ShiftReportView({ r, title }: { r: ShiftReport; title: string })
   );
 }
 
+function PrintReport({ shiftId }: { shiftId: number }) {
+  const { t, run, toast, status } = useApp();
+  if (status.settings.printer.transport === 'none') return null;
+  return (
+    <button type="button" className="btn foot-start" onClick={async () => {
+      try {
+        await run('print.shift', { shiftId });
+        toast(t('rcpt.printed'), 'success');
+      } catch {
+        /* shown as a toast */
+      }
+    }}>{t('rep.print')}</button>
+  );
+}
+
 function XDialog({ onClose }: { onClose(): void }) {
   const { t, run } = useApp();
   const [r, setR] = useState<ShiftReport | null>(null);
@@ -131,27 +146,31 @@ function XDialog({ onClose }: { onClose(): void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run]);
   return (
-    <Modal title={t('sh.x')} size="lg" onClose={onClose}>
+    <Modal title={t('sh.x')} size="lg" onClose={onClose} footer={r ? <PrintReport shiftId={r.shiftId} /> : undefined}>
       {r ? <ShiftReportView r={r} title={t('rep.x')} /> : <p className="muted">{t('common.loading')}</p>}
     </Modal>
   );
 }
 
 function CloseDialog({ onClose, onClosed }: { onClose(): void; onClosed(): void }) {
-  const { t, run } = useApp();
+  const { t, run, status } = useApp();
   const [counted, setCounted] = useState<number | null>(null);
   const [note, setNote] = useState('');
   const [z, setZ] = useState<ShiftReport | null>(null);
   const close = async () => {
     try {
-      setZ(await run('shift.close', { countedCashFils: counted ?? 0, note }));
+      const report = await run('shift.close', { countedCashFils: counted ?? 0, note });
+      setZ(report);
+      if (status.settings.printer.transport !== 'none' && status.settings.printer.autoPrint) {
+        run('print.shift', { shiftId: report.shiftId }, { quiet: true }).catch(() => undefined);
+      }
     } catch {
       /* shown as a toast */
     }
   };
   if (z) {
     return (
-      <Modal title={t('sh.closed')} size="lg" onClose={onClosed} footer={<button type="button" className="btn btn-primary" onClick={onClosed}>{t('common.close')}</button>}>
+      <Modal title={t('sh.closed')} size="lg" onClose={onClosed} footer={<><PrintReport shiftId={z.shiftId} /><button type="button" className="btn btn-primary" onClick={onClosed}>{t('common.close')}</button></>}>
         <ShiftReportView r={z} title={t('rep.z')} />
       </Modal>
     );
@@ -202,6 +221,7 @@ function RecentDialog({ canVoid, onClose }: { canVoid: boolean; onClose(): void 
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setViewing(null)}>{t('common.back')}</button>
           {viewing.status === 'voided' && <p className="form-error">{t('ret.voided')}</p>}
           <ReceiptView receipt={viewing} />
+          <ReceiptActions saleId={viewing.id} />
         </>
       ) : !list ? (
         <p className="muted">{t('common.loading')}</p>

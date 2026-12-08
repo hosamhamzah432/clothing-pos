@@ -37,6 +37,34 @@ export function ReceiptView({ receipt }: { receipt: Receipt }) {
   );
 }
 
+/** Print and Save-as-PDF buttons for a receipt. */
+export function ReceiptActions({ saleId }: { saleId: number }) {
+  const { t, run, toast, status } = useApp();
+  const canPrint = status.settings.printer.transport !== 'none';
+  return (
+    <div className="row-actions">
+      {canPrint && (
+        <button type="button" className="btn" onClick={async () => {
+          try {
+            await run('print.sale', { saleId, receipt: true });
+            toast(t('rcpt.printed'), 'success');
+          } catch {
+            /* shown as a toast */
+          }
+        }}>{t('rcpt.print')}</button>
+      )}
+      <button type="button" className="btn btn-ghost" onClick={async () => {
+        try {
+          const { path } = await run('print.salePdf', { saleId });
+          if (path) toast(t('rcpt.saved'), 'success');
+        } catch {
+          /* shown as a toast */
+        }
+      }}>{t('rcpt.pdf')}</button>
+    </div>
+  );
+}
+
 export function ReceiptDialog({ receipt, onClose }: { receipt: Receipt; onClose(): void }) {
   const { t, money } = useApp();
   return (
@@ -44,7 +72,12 @@ export function ReceiptDialog({ receipt, onClose }: { receipt: Receipt; onClose(
       title={t('rcpt.title')}
       size="md"
       onClose={onClose}
-      footer={<button type="button" className="btn btn-primary btn-lg" onClick={onClose} autoFocus>{t('rcpt.newSale')}</button>}
+      footer={
+        <>
+          <span className="foot-start"><ReceiptActions saleId={receipt.id} /></span>
+          <button type="button" className="btn btn-primary btn-lg" onClick={onClose} autoFocus>{t('rcpt.newSale')}</button>
+        </>
+      }
     >
       {receipt.changeFils > 0 && (
         <div className="change-banner">
@@ -53,7 +86,6 @@ export function ReceiptDialog({ receipt, onClose }: { receipt: Receipt; onClose(
         </div>
       )}
       <ReceiptView receipt={receipt} />
-      <p className="field-hint">{t('rcpt.printSoon')}</p>
     </Modal>
   );
 }

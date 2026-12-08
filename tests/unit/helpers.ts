@@ -10,12 +10,24 @@ export function memoryDb(): Db {
   return db;
 }
 
+/** What the fake printer received, for tests to inspect. */
+export const printed: { html: string; settings: unknown; opts: { openDrawer: boolean } }[] = [];
+export const drawerPulses: number[] = [];
+
 export const fakePlatform: Platform = {
   version: 'test',
   readLogoDataUrl: () => null,
   chooseLogo: async () => 'data:image/png;base64,AAAA',
   removeLogo: () => {},
   printHtml: async () => true,
+  printers: async () => [{ name: 'Receipt printer', isDefault: true }],
+  printReceipt: async (html, settings, opts) => {
+    printed.push({ html, settings, opts });
+  },
+  openDrawer: async () => {
+    drawerPulses.push(Date.now());
+  },
+  savePdf: async () => '/tmp/receipt.pdf',
 };
 
 export const SETUP = {
