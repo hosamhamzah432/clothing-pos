@@ -93,6 +93,110 @@ export const MIGRATIONS: readonly string[] = [
   CREATE TRIGGER audit_log_no_delete BEFORE DELETE ON audit_log
   BEGIN SELECT RAISE(ABORT, 'audit_log is append-only'); END;
   `,
+  // 2 — inventory: categories, items and their sizes/colors, suppliers, stock receiving, stock movements
+  `
+  CREATE TABLE categories (
+    id INTEGER PRIMARY KEY,
+    parent_id INTEGER REFERENCES categories(id),
+    name_en TEXT NOT NULL,
+    name_ar TEXT NOT NULL,
+    icon_key TEXT NOT NULL DEFAULT 'tshirt',
+    color TEXT NOT NULL DEFAULT '#23408E',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT ${TS},
+    updated_at TEXT NOT NULL DEFAULT ${TS}
+  );
+
+  CREATE TABLE suppliers (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT ${TS},
+    updated_at TEXT NOT NULL DEFAULT ${TS}
+  );
+
+  CREATE TABLE size_presets (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    values_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT ${TS}
+  );
+
+  CREATE TABLE products (
+    id INTEGER PRIMARY KEY,
+    category_id INTEGER NOT NULL REFERENCES categories(id),
+    name_en TEXT NOT NULL,
+    name_ar TEXT NOT NULL,
+    type TEXT NOT NULL DEFAULT '',
+    brand TEXT NOT NULL DEFAULT '',
+    supplier_id INTEGER REFERENCES suppliers(id),
+    notes TEXT NOT NULL DEFAULT '',
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT ${TS},
+    updated_at TEXT NOT NULL DEFAULT ${TS}
+  );
+  CREATE INDEX idx_products_category ON products(category_id);
+
+  CREATE TABLE product_variants (
+    id INTEGER PRIMARY KEY,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    size TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '',
+    barcode TEXT NOT NULL UNIQUE,
+    cost_fils INTEGER NOT NULL DEFAULT 0 CHECK (cost_fils >= 0),
+    price_fils INTEGER NOT NULL DEFAULT 0 CHECK (price_fils >= 0),
+    qty_on_hand INTEGER NOT NULL DEFAULT 0,
+    reorder_level INTEGER NOT NULL DEFAULT 0 CHECK (reorder_level >= 0),
+    is_active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT ${TS},
+    updated_at TEXT NOT NULL DEFAULT ${TS}
+  );
+  CREATE INDEX idx_variants_product ON product_variants(product_id);
+
+  CREATE TABLE purchases (
+    id INTEGER PRIMARY KEY,
+    supplier_id INTEGER REFERENCES suppliers(id),
+    reference TEXT NOT NULL DEFAULT '',
+    notes TEXT NOT NULL DEFAULT '',
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    approver_id INTEGER REFERENCES users(id),
+    total_cost_fils INTEGER NOT NULL,
+    received_at TEXT NOT NULL DEFAULT ${TS}
+  );
+
+  CREATE TABLE purchase_lines (
+    id INTEGER PRIMARY KEY,
+    purchase_id INTEGER NOT NULL REFERENCES purchases(id),
+    variant_id INTEGER NOT NULL REFERENCES product_variants(id),
+    qty INTEGER NOT NULL CHECK (qty > 0),
+    unit_cost_fils INTEGER NOT NULL CHECK (unit_cost_fils >= 0)
+  );
+
+  CREATE TABLE stock_movements (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL DEFAULT ${TS},
+    variant_id INTEGER NOT NULL REFERENCES product_variants(id),
+    qty_change INTEGER NOT NULL CHECK (qty_change <> 0),
+    reason TEXT NOT NULL CHECK (reason IN ('sale','return','receive','adjust','count','damaged','lost','import','opening')),
+    ref_type TEXT,
+    ref_id INTEGER,
+    unit_cost_fils INTEGER NOT NULL DEFAULT 0,
+    qty_after INTEGER NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    user_id INTEGER REFERENCES users(id),
+    approver_id INTEGER REFERENCES users(id)
+  );
+  CREATE INDEX idx_movements_variant ON stock_movements(variant_id, at);
+  CREATE INDEX idx_movements_at ON stock_movements(at);
+
+  CREATE TRIGGER stock_movements_no_update BEFORE UPDATE ON stock_movements
+  BEGIN SELECT RAISE(ABORT, 'stock_movements is append-only'); END;
+  CREATE TRIGGER stock_movements_no_delete BEFORE DELETE ON stock_movements
+  BEGIN SELECT RAISE(ABORT, 'stock_movements is append-only'); END;
+  `,
 ];
 
 export function migrate(db: Db): { from: number; to: number } {

@@ -15,6 +15,7 @@ export const fakePlatform: Platform = {
   readLogoDataUrl: () => null,
   chooseLogo: async () => 'data:image/png;base64,AAAA',
   removeLogo: () => {},
+  printHtml: async () => true,
 };
 
 export const SETUP = {

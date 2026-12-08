@@ -7,7 +7,7 @@ interface Props {
   onClose(): void;
   children: ReactNode;
   footer?: ReactNode;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
 }
 
 export function Modal({ title, onClose, children, footer, size = 'md' }: Props) {

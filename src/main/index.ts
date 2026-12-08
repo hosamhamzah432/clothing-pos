@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron';
 import Database from 'better-sqlite3';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { wrapDb, type RawDatabase } from './db/db.ts';
 import { migrate } from './db/migrations.ts';
@@ -44,6 +45,20 @@ function createPlatform(dir: string): Platform {
     version: app.getVersion(),
     readLogoDataUrl,
     removeLogo,
+    async printHtml(html) {
+      const file = path.join(os.tmpdir(), `clothing-pos-print-${process.pid}-${Date.now()}.html`);
+      fs.writeFileSync(file, html, 'utf8');
+      const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+      try {
+        await win.loadFile(file);
+        return await new Promise<boolean>((resolve) => {
+          win.webContents.print({ silent: false, printBackground: true }, (success) => resolve(success));
+        });
+      } finally {
+        win.destroy();
+        fs.rmSync(file, { force: true });
+      }
+    },
     async chooseLogo() {
       const result = await dialog.showOpenDialog(mainWindow!, {
         title: 'Choose your logo',

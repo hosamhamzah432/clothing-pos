@@ -11,6 +11,24 @@ import { changeUserCode, createUser, listUsers, updateUser } from './services/us
 import { createRole, deleteRole, listRoles, renameRole, setLevel } from './services/roles.ts';
 import { listSpecialCodes, privacyPct, removeSpecialCode, saveSpecialCode } from './services/specialCodes.ts';
 import { listAudit } from './services/audit.ts';
+import {
+  deleteSizePreset,
+  findByBarcode,
+  getProduct,
+  listCategories,
+  listSizePresets,
+  listStock,
+  listSuppliers,
+  priceChanges,
+  saveCategory,
+  saveProduct,
+  saveSizePreset,
+  saveSupplier,
+  setCategoryActive,
+  setProductActive,
+} from './services/catalog.ts';
+import { adjustStock, listMovements, receiveStock } from './services/stock.ts';
+import { applyImport, exportItemsCsv, previewImport } from './services/importExport.ts';
 
 /** Things only the Electron shell can do (file dialogs, disk), injected so the API stays testable. */
 export interface Platform {
@@ -18,6 +36,8 @@ export interface Platform {
   readLogoDataUrl(): string | null;
   chooseLogo(): Promise<string | null>;
   removeLogo(): void;
+  /** Shows the system print dialog for an HTML page (barcode labels). */
+  printHtml(html: string): Promise<boolean>;
 }
 
 const SETTINGS_ACTION: Record<SettingsKey, ActionKey> = {
@@ -168,6 +188,102 @@ export class Api {
         if (this.session) this.lastActivity = this.now();
         return { session: this.session };
       },
+
+      // ---------- Inventory ----------
+      'inv.categories': (a) => {
+        this.requireSession();
+        return listCategories(db_, Boolean(a.includeArchived));
+      },
+      'inv.saveCategory': (a) => {
+        const actor = this.guard('category.manage', a.approvalCode);
+        saveCategory(db_, actor, a);
+        return listCategories(db_, true);
+      },
+      'inv.setCategoryActive': (a) => {
+        const actor = this.guard('category.manage', a.approvalCode);
+        setCategoryActive(db_, actor, Number(a.id), Boolean(a.active));
+        return listCategories(db_, true);
+      },
+      'inv.suppliers': () => {
+        this.requireSession();
+        return listSuppliers(db_);
+      },
+      'inv.saveSupplier': (a) => {
+        const actor = this.guard('stock.receive', a.approvalCode);
+        saveSupplier(db_, actor, a);
+        return listSuppliers(db_);
+      },
+      'inv.sizePresets': () => {
+        this.requireSession();
+        return listSizePresets(db_);
+      },
+      'inv.saveSizePreset': (a) => {
+        const actor = this.guard('product.create', a.approvalCode);
+        saveSizePreset(db_, actor, a);
+        return listSizePresets(db_);
+      },
+      'inv.deleteSizePreset': (a) => {
+        const actor = this.guard('product.create', a.approvalCode);
+        deleteSizePreset(db_, actor, String(a.id));
+        return listSizePresets(db_);
+      },
+      'inv.stock': (a) => {
+        const canSeeCost = this.canSeeCost();
+        return { ...listStock(db_, a, canSeeCost), canSeeCost };
+      },
+      'inv.product': (a) => {
+        const canSeeCost = this.canSeeCost();
+        const product = getProduct(db_, Number(a.id), canSeeCost);
+        if (!product) throw new AppError('not_found', 'Item not found.');
+        return { product, canSeeCost };
+      },
+      'inv.findBarcode': (a) => findByBarcode(db_, String(a.barcode ?? ''), this.canSeeCost()) ?? null,
+      'inv.saveProduct': (a) => {
+        const id = a.id ? Number(a.id) : null;
+        let actor = this.guard(id ? 'product.edit' : 'product.create', a.approvalCode);
+        const canSeeCost = this.canSeeCost();
+        if (id) {
+          const changed = priceChanges(db_, id, a.product);
+          if (changed.cost && canSeeCost) actor = { ...actor, ...this.approverOf('product.edit_cost', a.approvalCode) };
+          if (changed.price) actor = { ...actor, ...this.approverOf('product.edit_price', a.approvalCode) };
+        }
+        return { id: saveProduct(db_, actor, id, a.product, { keepCost: !canSeeCost }) };
+      },
+      'inv.setProductActive': (a) => {
+        const actor = this.guard('product.delete', a.approvalCode);
+        setProductActive(db_, actor, Number(a.id), Boolean(a.active));
+        return { id: Number(a.id) };
+      },
+      'inv.receive': (a) => {
+        const actor = this.guard('stock.receive', a.approvalCode);
+        return { purchaseId: receiveStock(db_, actor, a) };
+      },
+      'inv.adjust': (a) => {
+        const actor = this.guard('stock.adjust', a.approvalCode);
+        return { qtyOnHand: adjustStock(db_, actor, a) };
+      },
+      'inv.movements': (a) => {
+        this.requireSession();
+        return listMovements(db_, Number(a.variantId));
+      },
+      'inv.exportCsv': (a) => {
+        this.guard('inventory.export', a.approvalCode);
+        return { csv: exportItemsCsv(db_, this.canSeeCost()) };
+      },
+      'inv.importPreview': (a) => {
+        this.guard('inventory.import', a.approvalCode);
+        return previewImport(db_, String(a.csv ?? ''));
+      },
+      'inv.importApply': (a) => {
+        const actor = this.guard('inventory.import', a.approvalCode);
+        return applyImport(db_, actor, String(a.csv ?? ''), { keepCost: !this.canSeeCost() });
+      },
+      'labels.print': async (a) => {
+        this.guard('barcode.print_labels', a.approvalCode);
+        const html = String(a.html ?? '');
+        if (html.length > 5_000_000) throw invalid('Too many labels at once.');
+        return { printed: await this.platform.printHtml(html) };
+      },
     };
   }
 
@@ -190,6 +306,19 @@ export class Api {
 
   private guard(action: ActionKey, approvalCode?: string | null) {
     return guard(this.db, this.auth, this.requireSession(), action, approvalCode);
+  }
+
+  /** For a second permission inside one request: returns the approver, if one was needed. */
+  private approverOf(action: ActionKey, approvalCode?: string | null): { approverId?: number | null } {
+    const a = this.guard(action, approvalCode);
+    return a.approverId ? { approverId: a.approverId } : {};
+  }
+
+  /** Cost prices are shown to people who can change them or see profit; never in privacy view. */
+  private canSeeCost(): boolean {
+    const s = this.requireSession();
+    if (s.mode === 'privacy') return false;
+    return sessionLevel(this.db, s, 'product.edit_cost') !== 'denied' || sessionLevel(this.db, s, 'report.view_profit') === 'allowed';
   }
 
   status(): AppStatus {
