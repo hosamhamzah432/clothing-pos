@@ -6,6 +6,7 @@ import { StoreMark } from './Login.tsx';
 import { ComingSoon } from './ComingSoon.tsx';
 import { Settings } from './settings/Settings.tsx';
 import { Inventory } from './inventory/Inventory.tsx';
+import { Sell } from './sell/Sell.tsx';
 import type { MessageKey } from '../i18n/i18n.ts';
 
 type Page = 'sell' | 'inventory' | 'reports' | 'expenses' | 'settings';
@@ -85,7 +86,10 @@ export function Shell() {
         </div>
       </nav>
       <div className="content">
-        {page === 'sell' && <ComingSoon phase={3} textKey="soon.sell" />}
+        {/* The till stays open in the background so a sale in progress is kept while checking stock. */}
+        <div className="page-keep" hidden={page !== 'sell'}>
+          <Sell active={page === 'sell'} />
+        </div>
         {page === 'inventory' && <Inventory />}
         {page === 'reports' && <ComingSoon phase={5} textKey="soon.reports" />}
         {page === 'expenses' && <ComingSoon phase={5} textKey="soon.expenses" />}

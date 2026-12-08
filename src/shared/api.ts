@@ -13,6 +13,32 @@ import type {
   Supplier,
 } from './inventory.ts';
 import type { CountLine, CountSummary } from './counts.ts';
+import type { ApprovalScope, HeldSale, QuickButton, Receipt, RefundMethod, RefundResult, SaleInput, ShiftReport } from './sales.ts';
+
+export interface OpenShiftInfo {
+  id: number;
+  openedAt: string;
+  openedBy: string;
+  openingCashFils: number;
+}
+
+export interface PosProduct {
+  productId: number;
+  categoryId: number;
+  nameEn: string;
+  nameAr: string;
+  variants: { variantId: number; size: string; color: string; barcode: string; priceFils: number; qtyOnHand: number }[];
+}
+
+export interface RecentSale {
+  id: number;
+  receiptNo: number;
+  createdAt: string;
+  totalFils: number;
+  status: 'completed' | 'voided';
+  cashierName: string;
+  itemsCount: number;
+}
 import type {
   AppSettings,
   AppStatus,
@@ -115,6 +141,34 @@ export interface ApiMethods {
   'count.set': { args: { id: number; variantId: number; qty: number | null }; result: { ok: true } };
   'count.apply': { args: WithApproval & { id: number; uncountedAsZero: boolean }; result: { ok: true } };
   'count.cancel': { args: WithApproval & { id: number }; result: { ok: true } };
+  // Selling
+  'shift.current': { args: void; result: { shift: OpenShiftInfo | null } };
+  'shift.open': { args: WithApproval & { openingCashFils: number }; result: { shift: OpenShiftInfo } };
+  'shift.cash': { args: WithApproval & { kind: 'pay_in' | 'pay_out' | 'cash_back' | 'no_sale'; amountFils: number; reason: string }; result: { ok: true } };
+  'shift.report': { args: WithApproval & { shiftId?: number }; result: ShiftReport };
+  'shift.close': { args: WithApproval & { countedCashFils: number; note: string }; result: ShiftReport };
+  'shift.list': { args: WithApproval; result: { id: number; openedAt: string; closedAt: string | null; openedBy: string }[] };
+  'pos.products': { args: { categoryId?: number | null; search?: string }; result: PosProduct[] };
+  'pos.quickButtons': { args: void; result: QuickButton[] };
+  'sale.authorize': { args: WithApproval & { actions: ActionKey[]; detail?: string; scope?: ApprovalScope | null }; result: { token: string | null } };
+  'sale.complete': { args: WithApproval & { sale: SaleInput; tokens: string[] }; result: Receipt };
+  'sale.find': { args: { receiptNo: number }; result: Receipt };
+  'sale.recent': { args: void; result: RecentSale[] };
+  'sale.void': { args: WithApproval & { saleId: number }; result: Receipt };
+  'refund.create': {
+    args: WithApproval & { saleId: number; items: { saleItemId: number; qty: number; restock: boolean }[]; method: RefundMethod; reason: string; exchange: boolean };
+    result: RefundResult;
+  };
+  'credit.check': { args: { code: string }; result: { code: string; balanceFils: number } | null };
+  'rep.identify': { args: { code: string }; result: { id: number; name: string } };
+  'held.list': { args: void; result: HeldSale[] };
+  'held.hold': { args: WithApproval & { label: string; cart: unknown }; result: HeldSale[] };
+  'held.resume': { args: WithApproval & { id: number }; result: { cart: unknown } };
+  'qb.list': { args: void; result: QuickButton[] };
+  'qb.save': {
+    args: WithApproval & { id: number | null; labelEn: string; labelAr: string; amountFils: number; categoryId: number | null; color: string; sortOrder: number; isActive: boolean };
+    result: QuickButton[];
+  };
   'labels.print': { args: WithApproval & { html: string }; result: { printed: boolean } };
 }
 

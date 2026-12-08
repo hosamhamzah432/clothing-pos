@@ -9,11 +9,13 @@ import { PermissionsTab } from './PermissionsTab.tsx';
 import { SpecialCodesTab } from './SpecialCodesTab.tsx';
 import { SecurityTab } from './SecurityTab.tsx';
 import { ActivityTab } from './ActivityTab.tsx';
+import { SalesTab } from './SalesTab.tsx';
 
-type Tab = 'store' | 'appearance' | 'users' | 'permissions' | 'special' | 'security' | 'activity';
+type Tab = 'store' | 'sales' | 'appearance' | 'users' | 'permissions' | 'special' | 'security' | 'activity';
 
 const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] }[] = [
   { id: 'store', label: 'settings.store', actions: ['settings.store'] },
+  { id: 'sales', label: 'set.sales', actions: ['settings.store', 'settings.quick_buttons'] },
   { id: 'appearance', label: 'settings.appearance', actions: ['settings.theme', 'settings.language'] },
   { id: 'users', label: 'settings.users', actions: ['user.manage'] },
   { id: 'permissions', label: 'settings.permissions', actions: ['permission.edit'] },
@@ -57,6 +59,7 @@ export function Settings() {
         </nav>
         <div className="settings-body">
           {current.id === 'store' && <StoreTab />}
+          {current.id === 'sales' && <SalesTab />}
           {current.id === 'appearance' && <AppearanceTab />}
           {current.id === 'users' && <UsersTab />}
           {current.id === 'permissions' && <PermissionsTab />}

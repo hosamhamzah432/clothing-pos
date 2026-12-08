@@ -226,6 +226,156 @@ export const MIGRATIONS: readonly string[] = [
     UNIQUE (count_id, variant_id)
   );
   `,
+  // 4 — selling: shifts, sales, payments, returns, store credit, cash movements, held sales, quick buttons
+  `
+  CREATE TABLE shifts (
+    id INTEGER PRIMARY KEY,
+    opened_by INTEGER NOT NULL REFERENCES users(id),
+    opened_at TEXT NOT NULL DEFAULT ${TS},
+    opening_cash_fils INTEGER NOT NULL CHECK (opening_cash_fils >= 0),
+    closed_by INTEGER REFERENCES users(id),
+    approver_id INTEGER REFERENCES users(id),
+    closed_at TEXT,
+    expected_cash_fils INTEGER,
+    counted_cash_fils INTEGER,
+    note TEXT NOT NULL DEFAULT ''
+  );
+  CREATE UNIQUE INDEX idx_one_open_shift ON shifts((closed_at IS NULL)) WHERE closed_at IS NULL;
+
+  CREATE TABLE quick_buttons (
+    id INTEGER PRIMARY KEY,
+    label_en TEXT NOT NULL,
+    label_ar TEXT NOT NULL,
+    amount_fils INTEGER NOT NULL CHECK (amount_fils > 0),
+    category_id INTEGER REFERENCES categories(id),
+    color TEXT NOT NULL DEFAULT '#23408E',
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    is_active INTEGER NOT NULL DEFAULT 1
+  );
+
+  CREATE TABLE sales (
+    id INTEGER PRIMARY KEY,
+    receipt_no INTEGER NOT NULL UNIQUE,
+    shift_id INTEGER NOT NULL REFERENCES shifts(id),
+    cashier_id INTEGER NOT NULL REFERENCES users(id),
+    rep_id INTEGER NOT NULL REFERENCES users(id),
+    approver_id INTEGER REFERENCES users(id),
+    customer_name TEXT NOT NULL DEFAULT '',
+    customer_phone TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'completed' CHECK (status IN ('completed','voided')),
+    items_count INTEGER NOT NULL,
+    subtotal_fils INTEGER NOT NULL,
+    line_discount_fils INTEGER NOT NULL DEFAULT 0,
+    cart_discount_fils INTEGER NOT NULL DEFAULT 0,
+    total_fils INTEGER NOT NULL,
+    tax_fils INTEGER NOT NULL DEFAULT 0,
+    cost_total_fils INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ${TS},
+    voided_at TEXT,
+    voided_by INTEGER REFERENCES users(id),
+    void_approver_id INTEGER REFERENCES users(id)
+  );
+  CREATE INDEX idx_sales_created ON sales(created_at);
+  CREATE INDEX idx_sales_shift ON sales(shift_id);
+  CREATE INDEX idx_sales_rep ON sales(rep_id, created_at);
+
+  CREATE TABLE sale_items (
+    id INTEGER PRIMARY KEY,
+    sale_id INTEGER NOT NULL REFERENCES sales(id),
+    variant_id INTEGER REFERENCES product_variants(id),
+    quick_button_id INTEGER REFERENCES quick_buttons(id),
+    category_id INTEGER REFERENCES categories(id),
+    name_en TEXT NOT NULL,
+    name_ar TEXT NOT NULL,
+    size TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT '',
+    barcode TEXT NOT NULL DEFAULT '',
+    qty INTEGER NOT NULL CHECK (qty > 0),
+    list_price_fils INTEGER NOT NULL,
+    unit_price_fils INTEGER NOT NULL,
+    line_discount_fils INTEGER NOT NULL DEFAULT 0,
+    cart_discount_fils INTEGER NOT NULL DEFAULT 0,
+    line_total_fils INTEGER NOT NULL,
+    unit_cost_fils INTEGER NOT NULL DEFAULT 0,
+    returned_qty INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX idx_sale_items_sale ON sale_items(sale_id);
+  CREATE INDEX idx_sale_items_variant ON sale_items(variant_id);
+
+  CREATE TABLE credit_notes (
+    id INTEGER PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    amount_fils INTEGER NOT NULL CHECK (amount_fils > 0),
+    balance_fils INTEGER NOT NULL CHECK (balance_fils >= 0),
+    customer_name TEXT NOT NULL DEFAULT '',
+    customer_phone TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ${TS}
+  );
+
+  CREATE TABLE payments (
+    id INTEGER PRIMARY KEY,
+    sale_id INTEGER NOT NULL REFERENCES sales(id),
+    shift_id INTEGER NOT NULL REFERENCES shifts(id),
+    method TEXT NOT NULL,
+    amount_fils INTEGER NOT NULL CHECK (amount_fils > 0),
+    tendered_fils INTEGER NOT NULL DEFAULT 0,
+    change_fils INTEGER NOT NULL DEFAULT 0,
+    credit_note_id INTEGER REFERENCES credit_notes(id),
+    reference TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX idx_payments_sale ON payments(sale_id);
+  CREATE INDEX idx_payments_shift ON payments(shift_id);
+
+  CREATE TABLE refunds (
+    id INTEGER PRIMARY KEY,
+    refund_no INTEGER NOT NULL UNIQUE,
+    sale_id INTEGER NOT NULL REFERENCES sales(id),
+    shift_id INTEGER NOT NULL REFERENCES shifts(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    approver_id INTEGER REFERENCES users(id),
+    method TEXT NOT NULL,
+    total_fils INTEGER NOT NULL CHECK (total_fils >= 0),
+    cost_total_fils INTEGER NOT NULL DEFAULT 0,
+    credit_note_id INTEGER REFERENCES credit_notes(id),
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ${TS}
+  );
+  CREATE INDEX idx_refunds_created ON refunds(created_at);
+  CREATE INDEX idx_refunds_shift ON refunds(shift_id);
+
+  CREATE TABLE refund_items (
+    id INTEGER PRIMARY KEY,
+    refund_id INTEGER NOT NULL REFERENCES refunds(id),
+    sale_item_id INTEGER NOT NULL REFERENCES sale_items(id),
+    qty INTEGER NOT NULL CHECK (qty > 0),
+    amount_fils INTEGER NOT NULL,
+    restock INTEGER NOT NULL DEFAULT 1
+  );
+
+  CREATE TABLE cash_movements (
+    id INTEGER PRIMARY KEY,
+    shift_id INTEGER NOT NULL REFERENCES shifts(id),
+    kind TEXT NOT NULL CHECK (kind IN ('pay_in','pay_out','cash_back','no_sale')),
+    amount_fils INTEGER NOT NULL CHECK (amount_fils >= 0),
+    reason TEXT NOT NULL DEFAULT '',
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    approver_id INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT ${TS}
+  );
+
+  CREATE TABLE held_sales (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    label TEXT NOT NULL DEFAULT '',
+    cart_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT ${TS}
+  );
+
+  INSERT INTO quick_buttons (label_en, label_ar, amount_fils, sort_order) VALUES
+    ('0.5', '0.5', 500, 1), ('1', '1', 1000, 2), ('1.5', '1.5', 1500, 3), ('2', '2', 2000, 4),
+    ('2.5', '2.5', 2500, 5), ('3', '3', 3000, 6), ('5', '5', 5000, 7), ('10', '10', 10000, 8);
+  `,
 ];
 
 export function migrate(db: Db): { from: number; to: number } {

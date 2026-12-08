@@ -142,6 +142,15 @@ export class Auth {
     });
   }
 
+  /** Finds who a code belongs to (used to credit a sale to a sales rep). Wrong codes count toward the lockout. */
+  identify(code: string): { id: number; name: string } {
+    this.checkLock();
+    if (!isValidCode(code)) this.fail('login');
+    const user = this.findUser(code);
+    if (!user) this.fail('login');
+    return { id: user.id, name: user.name };
+  }
+
   /** Confirms an approval code: it must belong to an active person whose role may do the action outright. */
   approve(code: string, action: ActionKey): { approverId: number; approverName: string } {
     this.checkLock();
