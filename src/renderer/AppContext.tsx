@@ -43,7 +43,15 @@ export class Cancelled extends Error {}
 export function AppProvider({ initial, children }: { initial: AppStatus; children: ReactNode }) {
   const [status, setStatusState] = useState(initial);
   const [languageOverride, setLanguageOverride] = useState<Language | null>(null);
-  const [approval, setApproval] = useState<PendingApproval | null>(null);
+  const [approval, setApprovalState] = useState<PendingApproval | null>(null);
+  const approvalRef = useRef<PendingApproval | null>(null);
+  const setApproval = useCallback((next: PendingApproval | null) => {
+    const prev = approvalRef.current;
+    // Only one approval can be on screen; an earlier request still waiting is cancelled first.
+    if (next && prev && prev !== next) prev.cancel();
+    approvalRef.current = next;
+    setApprovalState(next);
+  }, []);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastId = useRef(0);
   const sessionId = status.session?.id ?? null;
@@ -120,7 +128,7 @@ export function AppProvider({ initial, children }: { initial: AppStatus; childre
       if (!opts.quiet) toast(errorText(first.error), 'error');
       throw new ApiError(first.error);
     },
-    [errorText, refresh, toast],
+    [errorText, refresh, toast, setApproval],
   );
 
   const value = useMemo<AppContextValue>(

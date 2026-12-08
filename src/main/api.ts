@@ -46,7 +46,11 @@ export class Api {
 
     const db_ = db;
     this.handlers = {
-      'app.status': () => this.status(),
+      'app.status': () => {
+        // Polled by the till; locks it when idle without counting the poll as activity.
+        this.expireIfIdle();
+        return this.status();
+      },
       'setup.run': (a) => {
         runSetup(db_, a);
         return this.status();
@@ -110,8 +114,12 @@ export class Api {
 
       'roles.list': (a) => {
         const s = this.requireSession();
-        // Choosing a role for a user only needs user.manage; editing the matrix needs permission.edit.
-        if (sessionLevel(db_, s, 'user.manage') !== 'allowed') this.guard('permission.edit', a.approvalCode);
+        // Role names and levels are needed to manage staff or permissions. Each change is still
+        // checked (and approved where needed) on its own request.
+        const canSee = (['user.manage', 'permission.edit', 'role.manage'] as const).some(
+          (x) => sessionLevel(db_, s, x) !== 'denied',
+        );
+        if (!canSee) this.guard('permission.edit', a.approvalCode);
         return listRoles(db_);
       },
       'roles.create': (a) => {

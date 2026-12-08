@@ -6,6 +6,7 @@
   "private": true,
   "main": "dist/main/index.js",
   "scripts": {
+    "postinstall": "electron-builder install-app-deps",
     "build:main": "node scripts/build-main.mjs",
     "build:renderer": "vite build",
     "build": "npm run build:main && npm run build:renderer",

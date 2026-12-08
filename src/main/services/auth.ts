@@ -9,6 +9,8 @@ import { addAlert, audit } from './audit.ts';
 import { roleLevel } from './roles.ts';
 
 const FREE_ATTEMPTS = 5;
+/** Wrong codes are counted over this window. A correct code does not clear them. */
+const FAILURE_WINDOW_MS = 15 * 60_000;
 const BASE_LOCK_MS = 30_000;
 const MAX_LOCK_MS = 15 * 60_000;
 
@@ -39,7 +41,7 @@ export interface AuthOptions {
  * One instance per device (the till, or the remote server), so each has its own lockout.
  */
 export class Auth {
-  private failures = 0;
+  private failureTimes: number[] = [];
   private lockedUntil = 0;
   private readonly db: Db;
   private readonly now: () => number;
@@ -59,12 +61,15 @@ export class Auth {
   }
 
   private fail(kind: 'login' | 'approval'): never {
-    this.failures++;
-    audit(this.db, { userId: null, device: this.device }, { action: `auth.failed_${kind}`, after: { attempt: this.failures } });
-    if (this.failures >= FREE_ATTEMPTS) {
-      const lockMs = Math.min(BASE_LOCK_MS * 2 ** (this.failures - FREE_ATTEMPTS), MAX_LOCK_MS);
-      this.lockedUntil = this.now() + lockMs;
-      addAlert(this.db, 'failed_codes', { attempts: this.failures, device: this.device });
+    const now = this.now();
+    this.failureTimes = this.failureTimes.filter((t) => now - t < FAILURE_WINDOW_MS);
+    this.failureTimes.push(now);
+    const count = this.failureTimes.length;
+    audit(this.db, { userId: null, device: this.device }, { action: `auth.failed_${kind}`, after: { attempt: count } });
+    if (count >= FREE_ATTEMPTS) {
+      const lockMs = Math.min(BASE_LOCK_MS * 2 ** (count - FREE_ATTEMPTS), MAX_LOCK_MS);
+      this.lockedUntil = now + lockMs;
+      addAlert(this.db, 'failed_codes', { attempts: count, device: this.device });
       throw new AppError('locked', 'Too many wrong codes. Try again shortly.', { retryAfterMs: lockMs });
     }
     throw new AppError(kind === 'login' ? 'invalid_code' : 'approval_invalid', 'That code is not right.');
@@ -101,8 +106,6 @@ export class Auth {
     }
     if (!user) this.fail('login');
 
-    this.failures = 0;
-    this.lockedUntil = 0;
     return this.db.tx(() => {
       const { lastInsertRowid: sessionId } = this.db.run(
         'INSERT INTO sessions (user_id, mode, device) VALUES (?, ?, ?)',
@@ -149,7 +152,6 @@ export class Auth {
     if (level !== 'allowed') {
       throw new AppError('approval_invalid', 'That person cannot approve this action.', { action });
     }
-    this.failures = 0;
     return { approverId: user.id, approverName: user.name };
   }
 }

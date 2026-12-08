@@ -31,8 +31,10 @@ export function UsersTab() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    run('users.list', {}).then(setUsers, () => setUsers([]));
-    run('roles.list', {}, { quiet: true }).then(setRoles, () => setRoles([]));
+    run('roles.list', {}, { quiet: true })
+      .then(setRoles, () => setRoles([]))
+      .then(() => run('users.list', {}))
+      .then(setUsers, () => setUsers([]));
   }, [run]);
 
   const roleName = (r: { roleNameEn: string; roleNameAr: string }) => (language === 'ar' ? r.roleNameAr : r.roleNameEn);

@@ -120,6 +120,40 @@ test('five wrong codes lock the keypad, and the lock grows', async () => {
   assert.equal(alerts, 2);
 });
 
+test('a correct code does not reset the wrong-code count', async () => {
+  const { api } = await withStaff();
+  for (let round = 0; round < 2; round++) {
+    for (let i = 0; i < 2; i++) await api.call('auth.login', { code: '0000' });
+    await ok(api.call('auth.login', { code: '5555' }));
+    await ok(api.call('auth.logout', undefined));
+  }
+  const fifth = await api.call('auth.login', { code: '0000' });
+  assert.equal(!fifth.ok && fifth.error.code, 'locked');
+});
+
+test('wrong codes older than the window stop counting', async () => {
+  const { api, clock } = await setupStore();
+  for (let i = 0; i < 4; i++) await api.call('auth.login', { code: '0000' });
+  clock.advance(15 * 60_000 + 1);
+  const r = await api.call('auth.login', { code: '0000' });
+  assert.equal(!r.ok && r.error.code, 'invalid_code');
+});
+
+test('someone who can manage staff only with approval can still see the roles', async () => {
+  const { api } = await withStaff();
+  await ok(api.call('auth.login', { code: '1234' }));
+  const roles = await ok(api.call('roles.list', {}));
+  const manager = roles.find((r) => r.key === 'manager')!;
+  await ok(api.call('roles.setLevel', { roleId: manager.id, action: 'user.manage', level: 'approval' }));
+  await ok(api.call('auth.logout', undefined));
+
+  await ok(api.call('auth.login', { code: '7777' }));
+  assert.equal((await ok(api.call('roles.list', {}))).length, 3);
+  const list = await api.call('users.list', {});
+  assert.equal(!list.ok && list.error.code, 'approval_required');
+  assert.equal((await ok(api.call('users.list', { approvalCode: '1234' }))).length, 3);
+});
+
 test('privacy view shows scaled figures, is view-only, and never changes data', async () => {
   const { api, db } = await setupStore();
   await ok(api.call('auth.login', { code: '1234' }));
@@ -213,6 +247,15 @@ test('the till locks itself after the idle time', async () => {
   assert.ok((await ok(api.call('session.touch', undefined))).session);
   clock.advance(5 * 60_000 + 1);
   assert.equal((await ok(api.call('session.touch', undefined))).session, null);
+});
+
+test('an untouched till locks when the screen checks its status', async () => {
+  const { api, clock } = await setupStore();
+  await ok(api.call('auth.login', { code: '1234' }));
+  clock.advance(4 * 60_000);
+  assert.ok((await ok(api.call('app.status', undefined))).session);
+  clock.advance(1 * 60_000 + 1);
+  assert.equal((await ok(api.call('app.status', undefined))).session, null);
 });
 
 test('the activity log cannot be changed or deleted', async () => {
