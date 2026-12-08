@@ -14,7 +14,7 @@ import type {
   SaleInput,
   SalesSettings,
 } from '../../shared/sales.ts';
-import { PAYMENT_METHODS, priceCart, refundShare } from '../../shared/sales.ts';
+import { PAYMENT_METHODS, linesOverLimit, priceCart, refundShare, scopeKey } from '../../shared/sales.ts';
 import { AppError, invalid } from './errors.ts';
 import { audit, type Actor } from './audit.ts';
 import { applyMovement } from './stock.ts';
@@ -87,19 +87,31 @@ export function analyseSale(db: Db, input: SaleInput, settings: SalesSettings) {
     throw invalid('Each line needs an item or a quick sale button.');
   });
 
-  for (const r of resolved) {
-    if (r.input.unitPriceFils !== r.listPriceFils) needs.add('sale.price_override');
-    if (cleanDiscount(r.input.discount)) needs.add('sale.discount_line');
-  }
+  // What needs permission, and for which part of the sale. A "scope" says exactly what an approval
+  // must have been given for (see ApprovalScope): the same line with the same price and discount,
+  // or the same whole-sale discount.
   const cartDiscount = cleanDiscount(input.cartDiscount);
-  if (cartDiscount) needs.add('sale.discount_cart');
-
   const priced = priceCart(
-    resolved.map((r) => ({ unitPriceFils: r.input.unitPriceFils, qty: r.input.qty, discount: cleanDiscount(r.input.discount) })),
+    resolved.map((r) => ({ unitPriceFils: r.input.unitPriceFils, qty: r.input.qty, discount: cleanDiscount(r.input.discount), listPriceFils: r.listPriceFils })),
     cartDiscount,
     settings.taxRateBp,
   );
-  if (priced.maxDiscountPct > settings.maxDiscountPct) needs.add('sale.discount_over_limit');
+  const lineScope = (r: ResolvedLine) =>
+    scopeKey({ kind: 'line', variantId: r.variantId, quickButtonId: r.quickButtonId, qty: r.input.qty, unitPriceFils: r.input.unitPriceFils, discount: cleanDiscount(r.input.discount) });
+  const cartScope = scopeKey({ kind: 'cart', discount: cartDiscount });
+  const scoped: { action: ActionKey; scope: string }[] = [];
+
+  resolved.forEach((r) => {
+    if (r.input.unitPriceFils !== r.listPriceFils) scoped.push({ action: 'sale.price_override', scope: lineScope(r) });
+    if (cleanDiscount(r.input.discount)) scoped.push({ action: 'sale.discount_line', scope: lineScope(r) });
+  });
+  if (cartDiscount) scoped.push({ action: 'sale.discount_cart', scope: cartScope });
+  // Over the limit: all discounts and price cuts on a piece together. Blamed on the whole-sale
+  // discount when there is one (it was added last), otherwise on the line itself.
+  for (const i of linesOverLimit(priced, settings.maxDiscountPct)) {
+    scoped.push({ action: 'sale.discount_over_limit', scope: cartDiscount ? cartScope : lineScope(resolved[i]) });
+  }
+  for (const x of scoped) needs.add(x.action);
   if (String(input.customerName ?? '').trim() || String(input.customerPhone ?? '').trim()) needs.add('sale.attach_customer');
 
   if (!settings.allowNegativeStock) {
@@ -111,7 +123,7 @@ export function analyseSale(db: Db, input: SaleInput, settings: SalesSettings) {
       }
     }
   }
-  return { resolved, priced, cartDiscount, needs };
+  return { resolved, priced, cartDiscount, needs, scoped };
 }
 
 function nextNumber(db: Db, key: string): number {

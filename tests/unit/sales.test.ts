@@ -92,7 +92,8 @@ test('a sales rep needs approval for discounts, and the approval is recorded on 
   const discounted = sale([line(m, 1, 16000, { kind: 'pct', value: 1000 })], [{ method: 'card', amountFils: 14400 }]);
   const direct = await api.call('sale.complete', { sale: discounted, tokens: [] });
   assert.equal(!direct.ok && direct.error.code, 'approval_required');
-  const { token } = await ok(api.call('sale.authorize', { actions: ['sale.discount_line'], approvalCode: '1234', detail: '10% off' }));
+  const scope = { kind: 'line' as const, variantId: m, quickButtonId: null, qty: 1, unitPriceFils: 16000, discount: { kind: 'pct' as const, value: 1000 } };
+  const { token } = await ok(api.call('sale.authorize', { actions: ['sale.discount_line'], approvalCode: '1234', detail: '10% off', scope }));
   assert.ok(token);
   const r = await ok(api.call('sale.complete', { sale: discounted, tokens: [token!] }));
   assert.equal(r.totalFils, 14400);
@@ -103,6 +104,34 @@ test('a sales rep needs approval for discounts, and the approval is recorded on 
   assert.equal(!reuse.ok && reuse.error.code, 'approval_required', 'an approval is used once');
 });
 
+test('an approval only covers exactly what was approved', async () => {
+  const { api, m } = await store();
+  await ok(api.call('shift.open', { openingCashFils: 0 }));
+  await ok(api.call('auth.login', { code: '5555' }));
+  const scope = { kind: 'line' as const, variantId: m, quickButtonId: null, qty: 1, unitPriceFils: 16000, discount: { kind: 'pct' as const, value: 500 } };
+  const { token } = await ok(api.call('sale.authorize', { actions: ['sale.discount_line'], approvalCode: '1234', scope }));
+  // Approved 5% on one piece; the cashier tries 15%, then 5% on three pieces.
+  for (const l of [line(m, 1, 16000, { kind: 'pct', value: 1500 }), line(m, 3, 16000, { kind: 'pct', value: 500 })]) {
+    const total = priceCart([l], null).total;
+    const r = await api.call('sale.complete', { sale: sale([l], [{ method: 'card', amountFils: total }]), tokens: [token!] });
+    assert.equal(!r.ok && r.error.code, 'approval_required');
+  }
+  await ok(api.call('sale.complete', { sale: sale([line(m, 1, 16000, { kind: 'pct', value: 500 })], [{ method: 'card', amountFils: 15200 }]), tokens: [token!] }));
+});
+
+test('discounts that stack past the limit need the over-limit permission', async () => {
+  const { api, m } = await store();
+  await ok(api.call('shift.open', { openingCashFils: 0 }));
+  await ok(api.call('auth.login', { code: '7777' }));
+  // 15% on the line and 10% on the sale: 23.5% in total, over the 20% limit.
+  const s = sale([line(m, 1, 16000, { kind: 'pct', value: 1500 })], [{ method: 'card', amountFils: 12240 }], { cartDiscount: { kind: 'pct', value: 1000 } });
+  const r = await api.call('sale.complete', { sale: s, tokens: [] });
+  assert.equal(!r.ok && r.error.action, 'sale.discount_over_limit');
+  // A price cut counts too: 16 → 12 JD is 25% off.
+  const cut = await api.call('sale.complete', { sale: sale([line(m, 1, 12000)], [{ method: 'card', amountFils: 12000 }]), tokens: [], approvalCode: '7777' });
+  assert.equal(!cut.ok && cut.error.code, 'approval_invalid', 'the manager may change prices but not go over the limit');
+});
+
 test('discounts above the limit and price changes need their own permission', async () => {
   const { api, m } = await store();
   await ok(api.call('shift.open', { openingCashFils: 0 }));
@@ -110,9 +139,9 @@ test('discounts above the limit and price changes need their own permission', as
   await ok(api.call('sale.complete', { sale: sale([line(m, 1, 16000, { kind: 'pct', value: 2000 })], [{ method: 'card', amountFils: 12800 }]), tokens: [] }));
   const over = await api.call('sale.complete', { sale: sale([line(m, 1, 16000, { kind: 'pct', value: 2500 })], [{ method: 'card', amountFils: 12000 }]), tokens: [] });
   assert.equal(!over.ok && over.error.action, 'sale.discount_over_limit');
-  const priced = await api.call('sale.complete', { sale: sale([line(m, 1, 10000)], [{ method: 'card', amountFils: 10000 }]), tokens: [] });
+  const priced = await api.call('sale.complete', { sale: sale([line(m, 1, 15000)], [{ method: 'card', amountFils: 15000 }]), tokens: [] });
   assert.equal(!priced.ok && priced.error.action, 'sale.price_override');
-  await ok(api.call('sale.complete', { sale: sale([line(m, 1, 10000)], [{ method: 'card', amountFils: 10000 }]), tokens: [], approvalCode: '1234' }));
+  await ok(api.call('sale.complete', { sale: sale([line(m, 1, 15000)], [{ method: 'card', amountFils: 15000 }]), tokens: [], approvalCode: '1234' }));
 });
 
 test('quick sale buttons sell an amount without an item', async () => {
@@ -215,4 +244,5 @@ test('held sales, sales rep codes, and privacy view', async () => {
   await ok(api.call('auth.login', { code: '2468' }));
   const p = await api.call('pos.products', {});
   assert.equal(!p.ok && p.error.code, 'denied');
+  assert.equal((await ok(api.call('shift.current', undefined))).shift?.openingCashFils, 0, 'privacy view never sees shift cash');
 });

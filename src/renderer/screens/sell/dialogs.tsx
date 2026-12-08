@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import type { ActionKey } from '../../../shared/permissions.ts';
 import type { PosProduct } from '../../../shared/api.ts';
 import type { Discount, HeldSale } from '../../../shared/sales.ts';
 import { priceCart } from '../../../shared/sales.ts';
@@ -10,8 +9,6 @@ import { MoneyInput } from '../../components/MoneyInput.tsx';
 import { CodePad } from '../../components/CodePad.tsx';
 import { localName, variantLabel } from '../inventory/names.ts';
 import type { CartLine } from './cart.ts';
-
-type Ensure = (actions: ActionKey[], detail?: string, alwaysRecord?: boolean) => Promise<boolean>;
 
 export function VariantPicker({ product, onPick, onClose }: { product: PosProduct; onPick(v: PosProduct['variants'][number]): void; onClose(): void }) {
   const { t, language, money, num } = useApp();
@@ -62,11 +59,9 @@ function DiscountEditor({ value, onChange }: { value: Discount | null; onChange(
   );
 }
 
-export function LineDialog({ line, maxDiscountPct, ensure, onApply, onRemove, onClose }: {
+export function LineDialog({ line, onApply, onRemove, onClose }: {
   line: CartLine;
-  maxDiscountPct: number;
-  ensure: Ensure;
-  onApply(patch: Partial<CartLine>): void;
+  onApply(patch: Pick<CartLine, 'qty' | 'unitPriceFils' | 'discount'>): void;
   onRemove(): void;
   onClose(): void;
 }) {
@@ -78,21 +73,6 @@ export function LineDialog({ line, maxDiscountPct, ensure, onApply, onRemove, on
   const unit = price ?? line.listPriceFils;
   const preview = priceCart([{ unitPriceFils: unit, qty: q, discount }], null);
 
-  const apply = async () => {
-    const actions: ActionKey[] = [];
-    if (unit !== line.unitPriceFils && unit !== line.listPriceFils) actions.push('sale.price_override');
-    const discountChanged = JSON.stringify(discount) !== JSON.stringify(line.discount);
-    if (discount && discount.value > 0 && discountChanged) {
-      actions.push('sale.discount_line');
-      if (preview.maxDiscountPct > maxDiscountPct) actions.push('sale.discount_over_limit');
-    }
-    const fewer = q < line.qty;
-    if (fewer) actions.push('sale.void_line');
-    const detail = `${localName(line, 'en')} ${variantLabel(line)}: qty ${line.qty}→${q}, price ${line.unitPriceFils}→${unit}, discount ${JSON.stringify(discount)}`;
-    if (actions.length && !(await ensure(actions, detail, fewer))) return;
-    onApply({ qty: q, unitPriceFils: unit, discount: discount && discount.value > 0 ? discount : null });
-  };
-
   return (
     <Modal
       title={`${localName(line, language)} ${variantLabel(line)}`}
@@ -102,7 +82,7 @@ export function LineDialog({ line, maxDiscountPct, ensure, onApply, onRemove, on
         <>
           <button type="button" className="btn btn-ghost foot-start danger-text" onClick={onRemove}>{t('pos.remove')}</button>
           <button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button>
-          <button type="button" className="btn btn-primary" onClick={() => void apply()}>{t('pos.apply')}</button>
+          <button type="button" className="btn btn-primary" onClick={() => onApply({ qty: q, unitPriceFils: unit, discount: discount && discount.value > 0 ? discount : null })}>{t('pos.apply')}</button>
         </>
       }
     >
@@ -125,31 +105,21 @@ export function LineDialog({ line, maxDiscountPct, ensure, onApply, onRemove, on
   );
 }
 
-export function CartDiscountDialog({ current, base, maxDiscountPct, ensure, onApply, onClose }: {
+export function CartDiscountDialog({ current, base, onApply, onClose }: {
   current: Discount | null;
   base: number;
-  maxDiscountPct: number;
-  ensure: Ensure;
   onApply(d: Discount | null): void;
   onClose(): void;
 }) {
   const { t, money } = useApp();
   const [d, setD] = useState<Discount | null>(current);
   const preview = priceCart([{ unitPriceFils: base, qty: 1, discount: null }], d);
-  const apply = async () => {
-    if (d && d.value > 0) {
-      const actions: ActionKey[] = ['sale.discount_cart'];
-      if (preview.maxDiscountPct > maxDiscountPct) actions.push('sale.discount_over_limit');
-      if (!(await ensure(actions, `Cart discount ${JSON.stringify(d)}`))) return;
-    }
-    onApply(d && d.value > 0 ? d : null);
-  };
   return (
     <Modal
       title={t('pos.cartDiscount')}
       size="sm"
       onClose={onClose}
-      footer={<><button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button><button type="button" className="btn btn-primary" onClick={() => void apply()}>{t('pos.apply')}</button></>}
+      footer={<><button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button><button type="button" className="btn btn-primary" onClick={() => onApply(d && d.value > 0 ? d : null)}>{t('pos.apply')}</button></>}
     >
       <DiscountEditor value={d} onChange={setD} />
       <p className="preview-line">

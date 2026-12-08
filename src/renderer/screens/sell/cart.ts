@@ -37,7 +37,7 @@ export type CartAction =
   | { type: 'update'; key: string; patch: Partial<CartLine> }
   | { type: 'remove'; key: string }
   | { type: 'set'; cart: Cart }
-  | { type: 'clear' }
+  | { type: 'clear'; keepCredit?: boolean }
   | { type: 'cartDiscount'; discount: Discount | null }
   | { type: 'rep'; rep: Cart['rep'] }
   | { type: 'customer'; customer: Cart['customer'] }
@@ -66,7 +66,8 @@ export function cartReducer(cart: Cart, a: CartAction): Cart {
     case 'set':
       return a.cart;
     case 'clear':
-      return EMPTY_CART;
+      // Unused store credit from an exchange stays with the till until it is used.
+      return a.keepCredit ? { ...EMPTY_CART, credit: cart.credit } : EMPTY_CART;
     case 'cartDiscount':
       return { ...cart, cartDiscount: a.discount };
     case 'rep':

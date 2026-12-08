@@ -54,8 +54,8 @@ export function ReturnDialog({ canRefund, canExchange, methods, onClose, onExcha
         reason,
         exchange: mode === 'exchange',
       });
+      setResult(r);
       if (mode === 'exchange' && r.creditCode) onExchangeCredit({ code: r.creditCode, balanceFils: r.totalFils });
-      else setResult(r);
     } catch {
       /* shown as a toast */
     } finally {

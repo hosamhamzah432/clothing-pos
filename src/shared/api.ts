@@ -13,7 +13,7 @@ import type {
   Supplier,
 } from './inventory.ts';
 import type { CountLine, CountSummary } from './counts.ts';
-import type { HeldSale, QuickButton, Receipt, RefundMethod, RefundResult, SaleInput, ShiftReport } from './sales.ts';
+import type { ApprovalScope, HeldSale, QuickButton, Receipt, RefundMethod, RefundResult, SaleInput, ShiftReport } from './sales.ts';
 
 export interface OpenShiftInfo {
   id: number;
@@ -150,7 +150,7 @@ export interface ApiMethods {
   'shift.list': { args: WithApproval; result: { id: number; openedAt: string; closedAt: string | null; openedBy: string }[] };
   'pos.products': { args: { categoryId?: number | null; search?: string }; result: PosProduct[] };
   'pos.quickButtons': { args: void; result: QuickButton[] };
-  'sale.authorize': { args: WithApproval & { actions: ActionKey[]; detail?: string }; result: { token: string | null } };
+  'sale.authorize': { args: WithApproval & { actions: ActionKey[]; detail?: string; scope?: ApprovalScope | null }; result: { token: string | null } };
   'sale.complete': { args: WithApproval & { sale: SaleInput; tokens: string[] }; result: Receipt };
   'sale.find': { args: { receiptNo: number }; result: Receipt };
   'sale.recent': { args: void; result: RecentSale[] };

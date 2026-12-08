@@ -13,7 +13,7 @@ export const SELL_ACTIONS: ActionKey[] = [
   'shift.open', 'shift.x_report', 'shift.close_z',
 ];
 
-export function Sell() {
+export function Sell({ active = true }: { active?: boolean }) {
   const { t, run } = useApp();
   const [levels, setLevels] = useState<Record<string, Level> | null>(null);
   const [shift, setShift] = useState<OpenShiftInfo | null | undefined>(undefined);
@@ -62,5 +62,5 @@ export function Sell() {
     );
   }
 
-  return <Checkout levels={levels} shift={shift} onShiftClosed={loadShift} />;
+  return <Checkout levels={levels} shift={shift} active={active} onShiftClosed={loadShift} />;
 }

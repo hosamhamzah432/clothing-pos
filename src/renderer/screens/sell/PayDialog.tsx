@@ -46,9 +46,8 @@ export function PayDialog({ total, methods, credit, onPaid, onClose }: {
 
   const finish = async (list: PaymentInput[]) => {
     setBusy(true);
-    const ok = await onPaid(list);
+    await onPaid(list);
     setBusy(false);
-    if (!ok) setPayments([]);
   };
 
   const add = (p: PaymentInput) => {
@@ -75,7 +74,8 @@ export function PayDialog({ total, methods, credit, onPaid, onClose }: {
     }
   };
 
-  const usable = method === 'credit' ? Math.min(balance ?? 0, remaining) : Math.min(amount ?? 0, remaining);
+  const creditUsed = payments.filter((p) => p.method === 'credit' && p.creditCode === code.trim()).reduce((s, p) => s + p.amountFils, 0);
+  const usable = method === 'credit' ? Math.max(0, Math.min((balance ?? 0) - creditUsed, remaining)) : Math.min(amount ?? 0, remaining);
 
   return (
     <Modal title={t('pay.title')} size="lg" onClose={onClose}>

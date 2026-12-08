@@ -86,7 +86,10 @@ export function Shell() {
         </div>
       </nav>
       <div className="content">
-        {page === 'sell' && <Sell />}
+        {/* The till stays open in the background so a sale in progress is kept while checking stock. */}
+        <div className="page-keep" hidden={page !== 'sell'}>
+          <Sell active={page === 'sell'} />
+        </div>
         {page === 'inventory' && <Inventory />}
         {page === 'reports' && <ComingSoon phase={5} textKey="soon.reports" />}
         {page === 'expenses' && <ComingSoon phase={5} textKey="soon.expenses" />}

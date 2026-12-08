@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { ActionKey, Level } from '../../../shared/permissions.ts';
 import type { OpenShiftInfo, PosProduct } from '../../../shared/api.ts';
 import type { Category, StockRow } from '../../../shared/inventory.ts';
-import type { QuickButton, Receipt } from '../../../shared/sales.ts';
-import { priceCart } from '../../../shared/sales.ts';
+import type { ApprovalScope, Discount, QuickButton, Receipt } from '../../../shared/sales.ts';
+import { linesOverLimit, priceCart } from '../../../shared/sales.ts';
 import { useApp, Cancelled } from '../../AppContext.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { CategoryBadge, ClothingGlyph } from '../../components/ClothingGlyph.tsx';
@@ -29,7 +29,7 @@ type Dialog =
   | { kind: 'return' }
   | null;
 
-export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<string, Level>; shift: OpenShiftInfo; onShiftClosed(): void }) {
+export function Checkout({ levels, shift, active, onShiftClosed }: { levels: Record<string, Level>; shift: OpenShiftInfo; active: boolean; onShiftClosed(): void }) {
   const { t, run, status, language, money, num, toast } = useApp();
   const [cart, dispatch] = useReducer(cartReducer, EMPTY_CART);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -62,13 +62,16 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
 
   const catOf = useCallback((id: number | null) => categories.find((c) => c.id === id), [categories]);
   const priced = useMemo(() => priceCart(cart.lines, cart.cartDiscount, settings.taxRateBp), [cart.lines, cart.cartDiscount, settings.taxRateBp]);
+  const lineScope = (l: Pick<CartLine, 'variantId' | 'quickButtonId' | 'qty' | 'unitPriceFils' | 'discount'>): ApprovalScope => ({
+    kind: 'line', variantId: l.variantId, quickButtonId: l.quickButtonId, qty: l.qty, unitPriceFils: l.unitPriceFils, discount: l.discount,
+  });
 
   /**
    * Makes sure the person may do these actions now. Asks for an approval code when needed and
    * keeps the approval for when the sale is saved. Returns false if it was refused or cancelled.
    */
   const ensure = useCallback(
-    async (actions: ActionKey[], detail = '', alwaysRecord = false): Promise<boolean> => {
+    async (actions: ActionKey[], detail = '', alwaysRecord = false, scope: ApprovalScope | null = null): Promise<boolean> => {
       const needed = actions.filter((a) => levels[a] !== 'allowed');
       if (needed.some((a) => levels[a] === 'denied' || !levels[a])) {
         toast(t('error.denied'), 'error');
@@ -76,7 +79,7 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
       }
       if (needed.length === 0 && !alwaysRecord) return true;
       try {
-        const { token } = await run('sale.authorize', { actions, detail });
+        const { token } = await run('sale.authorize', { actions, detail, scope });
         if (token) dispatch({ type: 'token', token });
         return true;
       } catch (e) {
@@ -128,7 +131,7 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
     [run, addRow, toast, t],
   );
 
-  useScanner((code) => void scan(code), dialog === null);
+  useScanner((code) => void scan(code), active && dialog === null);
 
   const onSearchEnter = async () => {
     const q = search.trim();
@@ -139,12 +142,14 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
       setSearch('');
       return;
     }
-    if (products && products.length === 1 && products[0].variants.length === 1) {
-      addVariant(products[0], products[0].variants[0]);
+    // Decide on the results for exactly what was typed, not the list still on screen.
+    const fresh = await run('pos.products', { categoryId, search: q }, { quiet: true }).catch(() => [] as PosProduct[]);
+    if (fresh.length === 1 && fresh[0].variants.length === 1) {
+      addVariant(fresh[0], fresh[0].variants[0]);
       setSearch('');
       return;
     }
-    if (products && products.length === 0) toast(t('rcv.notFound', { code: q }), 'error');
+    if (fresh.length === 0) toast(t('rcv.notFound', { code: q }), 'error');
   };
 
   const pickProduct = (p: PosProduct) => {
@@ -173,11 +178,41 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
     else dispatch({ type: 'update', key: line.key, patch: { qty } });
   };
 
+  /** Changes a line, asking for approvals for exactly the new price, discount and quantity. */
+  const applyLine = async (line: CartLine, patch: Pick<CartLine, 'qty' | 'unitPriceFils' | 'discount'>) => {
+    const next = { ...line, ...patch };
+    const lines = cart.lines.map((l) => (l.key === line.key ? next : l));
+    const after = priceCart(lines, cart.cartDiscount);
+    const over = linesOverLimit(after, settings.maxDiscountPct).includes(lines.indexOf(next));
+    const actions: ActionKey[] = [];
+    if (next.unitPriceFils !== next.listPriceFils) actions.push('sale.price_override');
+    if (next.discount) actions.push('sale.discount_line');
+    if (over && !cart.cartDiscount) actions.push('sale.discount_over_limit');
+    const fewer = next.qty < line.qty;
+    if (fewer) actions.push('sale.void_line');
+    const detail = `${localName(line, 'en')} ${variantLabel(line)}: qty ${line.qty}→${next.qty}, price ${line.unitPriceFils}→${next.unitPriceFils}, discount ${JSON.stringify(next.discount)}`;
+    if (actions.length && !(await ensure(actions, detail, fewer, lineScope(next)))) return;
+    // With a whole-sale discount, going over the limit is approved against that discount.
+    if (over && cart.cartDiscount && !(await ensure(['sale.discount_over_limit'], detail, false, { kind: 'cart', discount: cart.cartDiscount }))) return;
+    dispatch({ type: 'update', key: line.key, patch });
+    setDialog(null);
+  };
+
+  const applyCartDiscount = async (d: Discount | null) => {
+    if (d) {
+      const actions: ActionKey[] = ['sale.discount_cart'];
+      if (linesOverLimit(priceCart(cart.lines, d), settings.maxDiscountPct).length) actions.push('sale.discount_over_limit');
+      if (!(await ensure(actions, `Cart discount ${JSON.stringify(d)}`, false, { kind: 'cart', discount: d }))) return;
+    }
+    dispatch({ type: 'cartDiscount', discount: d });
+    setDialog(null);
+  };
+
   const clearCart = async () => {
-    if (cart.lines.length === 0) return dispatch({ type: 'clear' });
+    if (cart.lines.length === 0) return dispatch({ type: 'clear', keepCredit: true });
     if (!window.confirm(t('pos.clearConfirm'))) return;
     if (!(await ensure(['sale.void_line'], `Cleared ${cart.lines.length} lines`, true))) return;
-    dispatch({ type: 'clear' });
+    dispatch({ type: 'clear', keepCredit: true });
   };
 
   const resume = async (id: number) => {
@@ -195,7 +230,8 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
   // Keyboard: F2 search, F4 returns, F8 hold, F9 pay.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (dialog) return;
+      // Not while any dialog is open (including the shift menu's and approval prompts), or off this page.
+      if (!active || dialog || document.querySelector('.modal-backdrop')) return;
       if (e.key === 'F2') { e.preventDefault(); searchRef.current?.focus(); }
       else if (e.key === 'F9' && cart.lines.length) { e.preventDefault(); setDialog({ kind: 'pay' }); }
       else if (e.key === 'F8' && cart.lines.length && can('sale.hold')) { e.preventDefault(); setDialog({ kind: 'hold' }); }
@@ -296,6 +332,11 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
             <Icon name="user" size={16} />
             {t('pos.soldBy')}: <span className="strong">{cart.rep?.name ?? status.session?.userName}</span>
           </button>
+          {cart.credit && (
+            <span className="tag-btn tag-credit">
+              {t('pay.method.credit')}: <span className="mono strong">{cart.credit.code}</span> · {money(cart.credit.balanceFils)}
+            </span>
+          )}
           {can('sale.attach_customer') && (
             <button type="button" className="tag-btn" onClick={() => setDialog({ kind: 'customer' })}>
               {t('pos.customer')}: <span className="strong">{cart.customer.name || cart.customer.phone || '—'}</span>
@@ -361,10 +402,8 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
       {editing && (
         <LineDialog
           line={editing}
-          maxDiscountPct={settings.maxDiscountPct}
-          ensure={ensure}
           onClose={() => setDialog(null)}
-          onApply={(patch) => { dispatch({ type: 'update', key: editing.key, patch }); setDialog(null); }}
+          onApply={(patch) => void applyLine(editing, patch)}
           onRemove={async () => {
             if (await ensure(['sale.void_line'], `${localName(editing, 'en')} ${variantLabel(editing)} ×${editing.qty}`, true)) {
               dispatch({ type: 'remove', key: editing.key });
@@ -377,10 +416,8 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
         <CartDiscountDialog
           current={cart.cartDiscount}
           base={priced.subtotal - priced.lineDiscount}
-          maxDiscountPct={settings.maxDiscountPct}
-          ensure={ensure}
           onClose={() => setDialog(null)}
-          onApply={(d) => { dispatch({ type: 'cartDiscount', discount: d }); setDialog(null); }}
+          onApply={(d) => void applyCartDiscount(d)}
         />
       )}
       {dialog?.kind === 'customer' && (
@@ -433,7 +470,11 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
                 },
                 tokens: cart.tokens,
               });
+              // Store credit stays on the till with whatever is left on it.
+              const usedCredit = payments.filter((p) => p.method === 'credit' && p.creditCode === cart.credit?.code).reduce((sum, p) => sum + p.amountFils, 0);
+              const left = cart.credit ? cart.credit.balanceFils - usedCredit : 0;
               dispatch({ type: 'clear' });
+              if (cart.credit && left > 0) dispatch({ type: 'credit', credit: { ...cart.credit, balanceFils: left } });
               setDialog({ kind: 'receipt', receipt });
               run('pos.products', { categoryId, search: query }).then(setProducts, () => undefined);
               return true;
@@ -452,7 +493,6 @@ export function Checkout({ levels, shift, onShiftClosed }: { levels: Record<stri
           onClose={() => setDialog(null)}
           onExchangeCredit={(credit) => {
             dispatch({ type: 'credit', credit });
-            setDialog(null);
             toast(t('ret.creditReady', { amount: money(credit.balanceFils) }), 'success');
           }}
         />

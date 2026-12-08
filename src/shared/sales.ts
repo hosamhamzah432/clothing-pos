@@ -63,6 +63,9 @@ export interface PricedLine {
   lineDiscount: number;
   cartDiscount: number;
   total: number;
+  /** Normal price × qty, and how much less than that the customer pays (line + cart discount + price cut). */
+  listGross: number;
+  totalOff: number;
 }
 
 export interface PricedCart {
@@ -72,8 +75,19 @@ export interface PricedCart {
   cartDiscount: number;
   total: number;
   tax: number;
-  /** Largest discount given, as a percent of what it applied to (for the discount limit). */
+  /** Largest discount given, as a percent of what it applied to. */
   maxDiscountPct: number;
+}
+
+/** True when any line ends up more than limitPct below its normal price (all discounts and price cuts together). */
+export function isOverLimit(cart: PricedCart, limitPct: number): boolean {
+  // Rounding a percent discount to whole fils may add up to 1 fils; that is not over the limit.
+  return cart.lines.some((l) => l.totalOff > Math.ceil((l.listGross * limitPct) / 100));
+}
+
+/** Which lines are over the limit, by index. */
+export function linesOverLimit(cart: PricedCart, limitPct: number): number[] {
+  return cart.lines.flatMap((l, i) => (l.totalOff > Math.ceil((l.listGross * limitPct) / 100) ? [i] : []));
 }
 
 function discountOf(base: number, d: Discount | null): number {
@@ -83,7 +97,11 @@ function discountOf(base: number, d: Discount | null): number {
 }
 
 /** Prices a cart. All amounts are whole fils; the cart discount is shared across lines in proportion. */
-export function priceCart(lines: { unitPriceFils: number; qty: number; discount: Discount | null }[], cartDiscount: Discount | null, taxRateBp = 0): PricedCart {
+export function priceCart(
+  lines: { unitPriceFils: number; qty: number; discount: Discount | null; listPriceFils?: number }[],
+  cartDiscount: Discount | null,
+  taxRateBp = 0,
+): PricedCart {
   const priced = lines.map((l) => {
     const gross = l.unitPriceFils * l.qty;
     const lineDiscount = discountOf(gross, l.discount);
@@ -112,7 +130,11 @@ export function priceCart(lines: { unitPriceFils: number; qty: number; discount:
   priced.forEach((l, i) => (maxPct = Math.max(maxPct, pctOf(lines[i].discount, l.lineDiscount, l.gross))));
   maxPct = Math.max(maxPct, pctOf(cartDiscount, cartDisc, base));
 
-  const out = priced.map((l, i) => ({ gross: l.gross, lineDiscount: l.lineDiscount, cartDiscount: shares[i], total: l.net - shares[i] }));
+  const out = priced.map((l, i) => {
+    const listGross = (lines[i].listPriceFils ?? lines[i].unitPriceFils) * lines[i].qty;
+    const total = l.net - shares[i];
+    return { gross: l.gross, lineDiscount: l.lineDiscount, cartDiscount: shares[i], total, listGross, totalOff: Math.max(0, listGross - total) };
+  });
   const total = out.reduce((s, l) => s + l.total, 0);
   return {
     lines: out,
@@ -129,6 +151,18 @@ export function priceCart(lines: { unitPriceFils: number; qty: number; discount:
 export function refundShare(lineTotal: number, qty: number, alreadyReturned: number, k: number): number {
   const upTo = (n: number) => Math.floor((lineTotal * n) / qty);
   return upTo(alreadyReturned + k) - upTo(alreadyReturned);
+}
+
+/** What an approval given at the till was for. A sale may only use it for exactly that. */
+export type ApprovalScope =
+  | { kind: 'line'; variantId: number | null; quickButtonId: number | null; qty: number; unitPriceFils: number; discount: Discount | null }
+  | { kind: 'cart'; discount: Discount | null };
+
+export function scopeKey(scope: ApprovalScope | null | undefined): string {
+  if (!scope) return '';
+  if (scope.kind === 'cart') return `cart|${scope.discount ? `${scope.discount.kind}:${scope.discount.value}` : '-'}`;
+  const d = scope.discount ? `${scope.discount.kind}:${scope.discount.value}` : '-';
+  return `line|${scope.variantId ?? '-'}|${scope.quickButtonId ?? '-'}|${scope.qty}|${scope.unitPriceFils}|${d}`;
 }
 
 export interface QuickButton {

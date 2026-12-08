@@ -47,6 +47,7 @@ import {
 } from './services/sales.ts';
 import type { PosProduct, RecentSale } from '../shared/api.ts';
 import { randomUUID } from 'node:crypto';
+import { scopeKey } from '../shared/sales.ts';
 import { applyImport, exportItemsCsv, importChanges, previewImport } from './services/importExport.ts';
 
 /** Things only the Electron shell can do (file dialogs, disk), injected so the API stays testable. */
@@ -72,7 +73,7 @@ type Handler<M extends ApiMethod> = (args: ApiArgs<M>) => ApiReturn<M> | Promise
 export class Api {
   private session: Session | null = null;
   /** Approvals given at the till (e.g. for a discount), used when the sale is completed. */
-  private approvals = new Map<string, { sessionId: number; approverId: number; actions: Set<ActionKey>; expires: number }>();
+  private approvals = new Map<string, { sessionId: number; approverId: number; actions: Set<ActionKey>; scope: string; expires: number }>();
   private lastActivity = 0;
   readonly auth: Auth;
   private readonly db: Db;
@@ -352,8 +353,10 @@ export class Api {
 
       // ---------- Selling ----------
       'shift.current': () => {
-        this.requireSession();
-        return { shift: currentShift(db_) };
+        const s = this.requireSession();
+        const shift = currentShift(db_);
+        // Privacy view may know a shift is open, never the cash in it.
+        return { shift: shift && s.mode === 'privacy' ? { ...shift, openingCashFils: 0 } : shift };
       },
       'shift.open': (a) => {
         const actor = this.guard('shift.open', a.approvalCode);
@@ -397,26 +400,31 @@ export class Api {
         audit(db_, { userId: s.userId, approverId, mode: s.mode }, { action: 'sale.authorize', after: { actions, detail: String(a.detail ?? '').slice(0, 200) } });
         if (!approverId) return { token: null };
         const token = randomUUID();
-        this.approvals.set(token, { sessionId: s.id, approverId, actions: new Set(actions), expires: this.now() + 30 * 60_000 });
+        this.approvals.set(token, { sessionId: s.id, approverId, actions: new Set(actions), scope: scopeKey(a.scope), expires: this.now() + 15 * 60_000 });
         return { token };
       },
       'sale.complete': (a) => {
         const s = this.requireSession();
         const settings = getSettings(db_).sales;
-        const { needs } = analyseSale(db_, a.sale, settings);
-        const tokens = (a.tokens ?? []).map((t) => this.approvals.get(t)).filter((t) => t && t.sessionId === s.id && t.expires > this.now());
+        const { needs, scoped } = analyseSale(db_, a.sale, settings);
+        const live = (a.tokens ?? [])
+          .map((t) => this.approvals.get(t))
+          .filter((t): t is NonNullable<typeof t> => Boolean(t && t.sessionId === s.id && t.expires > this.now()));
         let approverId: number | null = null;
-        for (const action of needs) {
+        const check = (action: ActionKey, scope: string) => {
           const level = sessionLevel(db_, s, action);
-          if (level === 'allowed') continue;
+          if (level === 'allowed') return;
           if (level === 'denied') throw new AppError('denied', 'You don’t have access to this.', { action });
-          const covered = tokens.find((t) => t!.actions.has(action));
+          // An approval only counts for exactly what it was given for.
+          const covered = live.find((t) => t.actions.has(action) && t.scope === scope);
           if (covered) {
             approverId = covered.approverId;
-            continue;
+            return;
           }
           approverId = guard(db_, this.auth, s, action, a.approvalCode).approverId ?? approverId;
-        }
+        };
+        for (const x of scoped) check(x.action, x.scope);
+        for (const action of needs) if (!scoped.some((x) => x.action === action)) check(action, '');
         const saleId = completeSale(db_, { userId: s.userId, mode: s.mode, approverId }, a.sale, settings);
         for (const t of a.tokens ?? []) this.approvals.delete(t);
         return getReceipt(db_, { saleId }, settings.returnDays, this.now());
