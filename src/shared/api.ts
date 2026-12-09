@@ -13,6 +13,7 @@ import type {
   Supplier,
 } from './inventory.ts';
 import type { CountLine, CountSummary } from './counts.ts';
+import type { ChecksReport } from './checks.ts';
 import type { DateRange, Expense, ExpenseCategory, ExpenseInput, SalesReport, StockValueReport } from './reports.ts';
 import type { ApprovalScope, HeldSale, QuickButton, Receipt, RefundMethod, RefundResult, SaleInput, ShiftReport } from './sales.ts';
 
@@ -182,8 +183,10 @@ export interface ApiMethods {
   'report.access': { args: void; result: ReportAccessInfo };
   'report.sales': { args: WithApproval & { range: DateRange }; result: SalesReport };
   'report.stock': { args: WithApproval; result: StockValueReport };
+  'checks.report': { args: WithApproval & { range: DateRange }; result: ChecksReport };
+  'checks.review': { args: WithApproval & { kind: string; refId: number; note: string; range: DateRange }; result: { ok: true } };
   'report.export': {
-    args: WithApproval & { kind: 'sales' | 'stock'; format: 'pdf' | 'xlsx' | 'csv'; range?: DateRange; language: Language };
+    args: WithApproval & { kind: 'sales' | 'stock' | 'checks'; format: 'pdf' | 'xlsx' | 'csv'; range?: DateRange; language: Language };
     result: { path: string | null };
   };
   // Expenses
@@ -201,6 +204,7 @@ export interface ReportAccessInfo {
   byRep: Level;
   stock: Level;
   export: Level;
+  checks: Level;
 }
 
 export type ApiMethod = keyof ApiMethods;

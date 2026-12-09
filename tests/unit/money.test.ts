@@ -25,6 +25,9 @@ test('formats fils for people', () => {
   assert.equal(formatMoney(1234567890), '1,234,567.890 JD');
   assert.equal(formatMoney(-500), '-0.500 JD');
   assert.equal(formatMoney(-500, DEFAULT_CURRENCY, { language: 'ar' }), '\u200E-0.500 د.أ', 'the minus stays in front of the number in Arabic');
+  assert.equal(formatMoney(5000, DEFAULT_CURRENCY, { signed: true }), '+5.000 JD');
+  assert.equal(formatMoney(5000, DEFAULT_CURRENCY, { language: 'ar', signed: true }), '\u200E+5.000 د.أ', 'so does the plus');
+  assert.equal(formatMoney(0, DEFAULT_CURRENCY, { signed: true }), '0.000 JD');
   assert.equal(formatMoney(12500, { ...DEFAULT_CURRENCY, decimals: 2 }), '12.50 JD');
   assert.equal(formatMoney(12495, { ...DEFAULT_CURRENCY, decimals: 2 }), '12.50 JD');
   assert.equal(formatMoney(12500, { ...DEFAULT_CURRENCY, decimals: 0 }), '13 JD');

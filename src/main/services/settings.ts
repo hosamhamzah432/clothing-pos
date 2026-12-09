@@ -97,7 +97,9 @@ function validate<K extends SettingsKey>(key: K, value: AppSettings[K]): AppSett
       if (!Number.isInteger(taxRateBp) || taxRateBp < 0 || taxRateBp > 5000) throw invalid('Tax rate must be 0–50%.');
       const methods = (Array.isArray(v.enabledMethods) ? v.enabledMethods : []).filter((m): m is PaymentMethod => PAYMENT_METHODS.includes(m));
       if (!methods.includes('cash')) methods.unshift('cash');
-      return { returnDays, maxDiscountPct, taxRateBp, enabledMethods: [...new Set(methods)], allowNegativeStock: Boolean(v.allowNegativeStock) } as AppSettings[K];
+      const cashToleranceFils = v.cashToleranceFils === undefined ? DEFAULT_SETTINGS.sales.cashToleranceFils : Number(v.cashToleranceFils);
+      if (!Number.isSafeInteger(cashToleranceFils) || cashToleranceFils < 0 || cashToleranceFils > 100_000) throw invalid('Cash tolerance must be 0–100.');
+      return { returnDays, maxDiscountPct, taxRateBp, enabledMethods: [...new Set(methods)], allowNegativeStock: Boolean(v.allowNegativeStock), cashToleranceFils } as AppSettings[K];
     }
     case 'printer': {
       const v = value as AppSettings['printer'];

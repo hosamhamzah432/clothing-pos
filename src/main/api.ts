@@ -52,10 +52,13 @@ import { scopeKey } from '../shared/sales.ts';
 import { buildReceiptHtml, type PrintSettings, type ReceiptDoc } from '../shared/receipt.ts';
 import { applyImport, exportItemsCsv, importChanges, previewImport } from './services/importExport.ts';
 import { checkRange, salesReport, scaleForPrivacy, stockValueReport } from './services/reports.ts';
+import { checksReport, reviewFlag } from './services/checks.ts';
 import { deleteExpense, listExpenseCategories, listExpenses, saveExpense, saveExpenseCategory } from './services/expenses.ts';
 import { buildXlsx, toCsv, type Cell, type Sheet } from './export/xlsx.ts';
 import {
   cellValue,
+  checksReportPage,
+  checksTables,
   formatRange,
   salesReportPage,
   salesTables,
@@ -535,7 +538,11 @@ export class Api {
       'print.sale': async (a) => {
         const saleId = Number(a.saleId);
         const first = this.isFirstPrint(saleId);
-        if (!first) this.guard('sale.reprint_receipt', a.approvalCode);
+        if (!first) {
+          const actor = this.guard('sale.reprint_receipt', a.approvalCode);
+          // Each copy is logged with its time, so Checks can show when receipts were printed again.
+          audit(db_, actor, { action: 'sale.reprint', entity: 'sale', entityId: saleId, after: { pdf: false } });
+        }
         const settings = getSettings(db_);
         const sale = db_.get<{ status: string; has_cash: number }>(
           `SELECT status, EXISTS (SELECT 1 FROM payments p WHERE p.sale_id = sales.id AND p.method = 'cash') AS has_cash FROM sales WHERE id = ?`,
@@ -554,7 +561,10 @@ export class Api {
       'print.salePdf': async (a) => {
         const saleId = Number(a.saleId);
         const first = this.isFirstPrint(saleId, true);
-        if (!first) this.guard('sale.reprint_receipt', a.approvalCode);
+        if (!first) {
+          const actor = this.guard('sale.reprint_receipt', a.approvalCode);
+          audit(db_, actor, { action: 'sale.reprint', entity: 'sale', entityId: saleId, after: { pdf: true } });
+        }
         const receipt = getReceipt(db_, { saleId }, getSettings(db_).sales.returnDays, this.now());
         const html = this.receiptHtml({ kind: 'sale', receipt, copy: !first });
         return { path: await this.platform.savePdf(html, this.printSettings().paperWidthMm, `receipt-${receipt.receiptNo}.pdf`) };
@@ -585,9 +595,19 @@ export class Api {
           byRep: sessionLevel(db_, s, 'report.view_by_rep'),
           stock: sessionLevel(db_, s, 'report.view_inventory_value'),
           export: sessionLevel(db_, s, 'report.export'),
+          checks: s.mode === 'privacy' ? 'denied' : sessionLevel(db_, s, 'report.view_discrepancies'),
         };
       },
       'report.sales': (a) => this.buildSalesReport(a.range, a.approvalCode),
+      'checks.report': (a) => this.buildChecksReport(a.range, a.approvalCode),
+      'checks.review': (a) => {
+        const actor = this.guard('report.view_discrepancies', a.approvalCode);
+        // Only something the session can see flagged, unchecked, in the period it is looking at can be marked.
+        // (Under duress the alarms are not in that report, so they can't be marked as seen from there.)
+        const report = this.buildChecksReport(a.range, a.approvalCode);
+        reviewFlag(db_, actor, report, String(a.kind), Number(a.refId), String(a.note ?? ''));
+        return { ok: true as const };
+      },
       'report.stock': (a) => this.buildStockReport(a.approvalCode),
       'report.export': async (a) => {
         const actor = this.guard('report.export', a.approvalCode);
@@ -598,7 +618,14 @@ export class Api {
         const theme = findTheme(settings.appearance.themeId);
         const accent = settings.appearance.accent ?? (theme.dark ? '#23408E' : theme.tokens['--accent'] ?? '#23408E');
         let title: string, period: string, tables: Table[], html: string, base: string;
-        if (a.kind === 'stock') {
+        if (a.kind === 'checks') {
+          const rep = this.buildChecksReport(a.range, a.approvalCode);
+          title = ctx.t('chk.title');
+          period = formatRange(rep.range, ctx);
+          tables = checksTables(rep, ctx);
+          html = checksReportPage(rep, ctx, accent);
+          base = rep.range.from === rep.range.to ? `checks-${rep.range.from}` : `checks-${rep.range.from}-to-${rep.range.to}`;
+        } else if (a.kind === 'stock') {
           const rep = this.buildStockReport(a.approvalCode);
           title = ctx.t('rpt.stockValue');
           period = ctx.printedAt;
@@ -672,6 +699,20 @@ export class Api {
     };
     const report = salesReport(this.db, r, access, getSettings(this.db).sales.taxRateBp);
     return s.mode === 'privacy' ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+  }
+
+  private buildChecksReport(range: unknown, approvalCode?: string | null) {
+    const s = this.requireSession();
+    this.guard('report.view_discrepancies', approvalCode);
+    // The privacy view shows scaled sales; real cash counts and amounts here would give them away.
+    if (s.mode === 'privacy') throw new AppError('denied', 'You don’t have access to this.', { action: 'report.view_discrepancies' });
+    const settings = getSettings(this.db).sales;
+    return checksReport(this.db, range as never, {
+      returnDays: settings.returnDays,
+      maxDiscountPct: settings.maxDiscountPct,
+      toleranceFils: settings.cashToleranceFils,
+      hideAlarms: s.mode === 'duress',
+    });
   }
 
   private buildStockReport(approvalCode?: string | null) {
