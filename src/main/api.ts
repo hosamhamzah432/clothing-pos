@@ -53,6 +53,8 @@ import { buildReceiptHtml, type PrintSettings, type ReceiptDoc } from '../shared
 import { applyImport, exportItemsCsv, importChanges, previewImport } from './services/importExport.ts';
 import { checkRange, salesReport, scaleForPrivacy, stockValueReport } from './services/reports.ts';
 import { checksReport, reviewFlag } from './services/checks.ts';
+import { BackupManager, type BackupHost } from './backup/manager.ts';
+import fs from 'node:fs';
 import { deleteExpense, listExpenseCategories, listExpenses, saveExpense, saveExpenseCategory } from './services/expenses.ts';
 import { buildXlsx, toCsv, type Cell, type Sheet } from './export/xlsx.ts';
 import {
@@ -90,6 +92,12 @@ export interface Platform {
   saveReportPdf(html: string, fileName: string): Promise<string | null>;
   /** Any other file, through a Save dialog. */
   saveFile(data: Uint8Array, fileName: string, filter: { name: string; extensions: string[] }): Promise<string | null>;
+  /** Folders for backups and the step that restores one. */
+  backupHost: BackupHost;
+  /** Folder picker (for the backup drive). */
+  chooseFolder(): Promise<string | null>;
+  /** File picker for a backup to restore. */
+  chooseBackupFile(): Promise<string | null>;
 }
 
 const SETTINGS_ACTION: Record<SettingsKey, ActionKey> = {
@@ -110,6 +118,7 @@ export class Api {
   private approvals = new Map<string, { sessionId: number; approverId: number; actions: Set<ActionKey>; scope: string; expires: number }>();
   private lastActivity = 0;
   readonly auth: Auth;
+  readonly backups: BackupManager;
   private readonly db: Db;
   private readonly platform: Platform;
   private readonly now: () => number;
@@ -120,6 +129,7 @@ export class Api {
     this.platform = platform;
     this.now = opts.now ?? Date.now;
     this.auth = new Auth(db, { now: this.now });
+    this.backups = new BackupManager(db, platform.backupHost, this.now);
 
     const db_ = db;
     this.handlers = {
@@ -412,7 +422,10 @@ export class Api {
       },
       'shift.close': (a) => {
         const actor = this.guard('shift.close_z', a.approvalCode);
-        return closeShift(db_, actor, a.countedCashFils, a.note);
+        const report = closeShift(db_, actor, a.countedCashFils, a.note);
+        // The end of the day is the moment worth keeping: back up (to the drive too, if it's plugged in).
+        this.autoBackup('shift_close');
+        return report;
       },
       'shift.list': (a) => {
         this.guard('shift.x_report', a.approvalCode);
@@ -599,6 +612,49 @@ export class Api {
         };
       },
       'report.sales': (a) => this.buildSalesReport(a.range, a.approvalCode),
+      'backup.status': () => {
+        this.anyOf(['backup.run', 'backup.configure', 'backup.restore']);
+        return this.backups.status();
+      },
+      'backup.run': (a) => {
+        const actor = this.guard('backup.run', a.approvalCode);
+        return this.backups.run('manual', actor);
+      },
+      'backup.chooseFolder': async (a) => {
+        const actor = this.guard('backup.configure', a.approvalCode);
+        const dir = await this.platform.chooseFolder();
+        return dir ? this.backups.configure(actor, { externalDir: dir }) : this.backups.status();
+      },
+      'backup.configure': (a) => {
+        const actor = this.guard('backup.configure', a.approvalCode);
+        // The screen can clear the drive folder but never type a path; folders come from the picker.
+        if (a.externalDir !== undefined && a.externalDir !== null) throw invalid('Choose the folder with the button.');
+        return this.backups.configure(actor, { externalDir: a.externalDir, keepLocal: a.keepLocal, keepExternal: a.keepExternal });
+      },
+      'backup.setPassword': (a) => {
+        const actor = this.guard('backup.configure', a.approvalCode);
+        return this.backups.setPassword(actor, a.password === null ? null : String(a.password ?? ''));
+      },
+      'backup.pickFile': async (a) => {
+        this.guard('backup.restore', a.approvalCode);
+        const file = await this.platform.chooseBackupFile();
+        if (!file) return null;
+        try {
+          return this.backups.pick(file);
+        } catch {
+          throw invalid('That file isn’t a backup made by this app.');
+        }
+      },
+      'backup.check': (a) => {
+        this.guard('backup.restore', a.approvalCode);
+        const { info, dbFile } = this.backups.check(a.source, a.password ?? null);
+        fs.rmSync(dbFile, { force: true });
+        return info;
+      },
+      'backup.restore': async (a) => {
+        const actor = this.guard('backup.restore', a.approvalCode);
+        return this.backups.restore(actor, a.source, a.password ?? null);
+      },
       'checks.report': (a) => this.buildChecksReport(a.range, a.approvalCode),
       'checks.review': (a) => {
         const actor = this.guard('report.view_discrepancies', a.approvalCode);
@@ -699,6 +755,16 @@ export class Api {
     };
     const report = salesReport(this.db, r, access, getSettings(this.db).sales.taxRateBp);
     return s.mode === 'privacy' ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+  }
+
+  /** Automatic backups (start, hourly, shift close, quit). Never lets a backup problem stop the till. */
+  autoBackup(reason: 'auto' | 'shift_close' | 'quit' = 'auto'): boolean {
+    try {
+      return this.backups.autoIfDue(reason);
+    } catch (err) {
+      console.error('Automatic backup failed:', err);
+      return false;
+    }
   }
 
   private buildChecksReport(range: unknown, approvalCode?: string | null) {

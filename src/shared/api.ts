@@ -14,6 +14,7 @@ import type {
 } from './inventory.ts';
 import type { CountLine, CountSummary } from './counts.ts';
 import type { ChecksReport } from './checks.ts';
+import type { BackupInfo, BackupSource, BackupStatus } from './backup.ts';
 import type { DateRange, Expense, ExpenseCategory, ExpenseInput, SalesReport, StockValueReport } from './reports.ts';
 import type { ApprovalScope, HeldSale, QuickButton, Receipt, RefundMethod, RefundResult, SaleInput, ShiftReport } from './sales.ts';
 
@@ -183,6 +184,15 @@ export interface ApiMethods {
   'report.access': { args: void; result: ReportAccessInfo };
   'report.sales': { args: WithApproval & { range: DateRange }; result: SalesReport };
   'report.stock': { args: WithApproval; result: StockValueReport };
+  // Backups
+  'backup.status': { args: void; result: BackupStatus };
+  'backup.run': { args: WithApproval; result: { local: BackupInfo; external: 'copied' | 'not_set' | 'not_connected' | 'failed' } };
+  'backup.chooseFolder': { args: WithApproval; result: BackupStatus };
+  'backup.configure': { args: WithApproval & { externalDir?: null; keepLocal?: number; keepExternal?: number }; result: BackupStatus };
+  'backup.setPassword': { args: WithApproval & { password: string | null }; result: BackupStatus };
+  'backup.pickFile': { args: WithApproval; result: BackupInfo | null };
+  'backup.check': { args: WithApproval & { source: BackupSource; password?: string | null }; result: BackupInfo };
+  'backup.restore': { args: WithApproval & { source: BackupSource; password?: string | null }; result: BackupInfo };
   'checks.report': { args: WithApproval & { range: DateRange }; result: ChecksReport };
   'checks.review': { args: WithApproval & { kind: string; refId: number; note: string; range: DateRange }; result: { ok: true } };
   'report.export': {

@@ -9,6 +9,7 @@ import { Settings } from './settings/Settings.tsx';
 import { Inventory } from './inventory/Inventory.tsx';
 import { Sell } from './sell/Sell.tsx';
 import type { MessageKey } from '../i18n/i18n.ts';
+import { EXTERNAL_REMINDER_DAYS } from '../../shared/backup.ts';
 
 type Page = 'sell' | 'inventory' | 'reports' | 'expenses' | 'settings';
 const PAGES: { id: Page; label: MessageKey }[] = [
@@ -50,12 +51,28 @@ function useIdleLock() {
   }, [refresh]);
 }
 
+/** Once per sign-in, people who look after backups hear when the drive copy is getting old. */
+function useBackupReminder(userId: number) {
+  const { t, toast, num } = useApp();
+  useEffect(() => {
+    // Only the backup screen's people get an answer here; everyone else is refused quietly.
+    void callRaw('backup.status', undefined).then((r) => {
+      if (!r.ok || !r.data.externalDir) return;
+      const last = r.data.lastExternal?.at;
+      const days = last ? Math.floor((Date.now() - Date.parse(last)) / 86_400_000) : Infinity;
+      if (days > EXTERNAL_REMINDER_DAYS) toast(last ? t('bk.remind', { days: num(days) }) : t('bk.remindNever'), 'error');
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
+}
+
 export function Shell() {
   const { t, status, setStatus, run, language, setLanguage } = useApp();
   const session = status.session!;
   // Privacy view can only look at figures, so it opens on Reports.
   const [page, setPage] = useState<Page>(session.mode === 'privacy' ? 'reports' : 'sell');
   useIdleLock();
+  useBackupReminder(session.userId);
 
   return (
     <div className="shell">

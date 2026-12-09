@@ -6,6 +6,7 @@ import path from 'node:path';
 import { wrapDb, type RawDatabase } from './db/db.ts';
 import { migrate } from './db/migrations.ts';
 import { Api, type Platform } from './api.ts';
+import type { BackupHost } from './backup/manager.ts';
 import type { ApiMethod } from '../shared/api.ts';
 import { listPrinters, openCashDrawer, printReceipt, saveReceiptPdf, saveReportPdf } from './printing/printer.ts';
 
@@ -32,7 +33,45 @@ function findLogo(dir: string): string | null {
   return null;
 }
 
-function createPlatform(dir: string): Platform {
+function backupHost(dir: string, close: () => void): BackupHost {
+  return {
+    dataDir: dir,
+    // In Documents, where the owner can find them (and copy them by hand if they like).
+    backupsDir: path.join(app.getPath('documents'), 'Clothing POS Backups'),
+    tmpDir: path.join(app.getPath('userData'), 'tmp'),
+    appVersion: app.getVersion(),
+    inspectDatabase(file) {
+      let raw: Database.Database | null = null;
+      try {
+        raw = new Database(file, { readonly: true, fileMustExist: true });
+        const ok = raw.pragma('integrity_check', { simple: true }) === 'ok';
+        const schema = Number(raw.pragma('user_version', { simple: true }));
+        const hasSettings = !!raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get();
+        return { ok, schema, hasSettings };
+      } catch {
+        return { ok: false, schema: 0, hasSettings: false };
+      } finally {
+        raw?.close();
+      }
+    },
+    async restore(dbFile, logo) {
+      close();
+      const live = path.join(dir, 'pos.db');
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      // The data being replaced stays next to it, just in case.
+      if (fs.existsSync(live)) fs.renameSync(live, path.join(dir, `pos-before-restore-${stamp}.db`));
+      for (const extra of ['-wal', '-shm']) fs.rmSync(live + extra, { force: true });
+      fs.copyFileSync(dbFile, live);
+      fs.rmSync(dbFile, { force: true });
+      for (const ext of Object.keys(LOGO_TYPES)) fs.rmSync(path.join(dir, 'assets', `logo${ext}`), { force: true });
+      if (logo) fs.writeFileSync(path.join(dir, 'assets', logo.name), logo.data);
+      app.relaunch();
+      app.exit(0);
+    },
+  };
+}
+
+function createPlatform(dir: string, close: () => void): Platform {
   const removeLogo = () => {
     for (const ext of Object.keys(LOGO_TYPES)) fs.rmSync(path.join(dir, 'assets', `logo${ext}`), { force: true });
   };
@@ -44,6 +83,17 @@ function createPlatform(dir: string): Platform {
   };
   return {
     version: app.getVersion(),
+    backupHost: backupHost(dir, close),
+    async chooseFolder() {
+      const options = { title: 'Choose the backup drive or folder', properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] };
+      const r = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+      return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+    },
+    async chooseBackupFile() {
+      const options = { title: 'Choose a backup', properties: ['openFile'] as 'openFile'[], filters: [{ name: 'Clothing POS backup', extensions: ['hfbackup'] }] };
+      const r = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+      return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+    },
     readLogoDataUrl,
     removeLogo,
     printers: () => listPrinters(mainWindow),
@@ -141,7 +191,17 @@ app.whenReady().then(() => {
     app.quit();
     return;
   }
-  const api = new Api(opened.db, createPlatform(dir));
+  const closeDb = () => {
+    try {
+      opened.raw.close();
+    } catch {
+      /* already closed */
+    }
+  };
+  const api = new Api(opened.db, createPlatform(dir, closeDb));
+  // Automatic backups: shortly after start (so opening stays quick), then checked every hour.
+  setTimeout(() => api.autoBackup(), 30_000);
+  setInterval(() => api.autoBackup(), 60 * 60_000);
 
   ipcMain.handle('api', (event, method: ApiMethod, args: unknown) => {
     if (event.sender !== mainWindow?.webContents) {
@@ -160,11 +220,8 @@ app.whenReady().then(() => {
   });
 
   app.on('before-quit', () => {
-    try {
-      opened.raw.close();
-    } catch {
-      /* already closed */
-    }
+    api.autoBackup('quit');
+    closeDb();
   });
 });
 
