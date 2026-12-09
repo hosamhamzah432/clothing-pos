@@ -44,6 +44,13 @@ export function formatDay(day: string, ctx: Pick<DocContext, 'language' | 'digit
   return localizeDigits(new Intl.DateTimeFormat(locale, opts).format(date), ctx.digits);
 }
 
+/** Chart axis labels in whole currency units, with decimals when the gridlines are closer than one unit. */
+export function axisLabel(fils: number, step: number, digits: Digits): string {
+  const decimals = step >= 1000 ? 0 : step >= 100 ? 1 : step >= 10 ? 2 : 3;
+  const v = Math.abs(fils) < 0.5 ? 0 : fils / 1000;
+  return localizeDigits(v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }), digits);
+}
+
 /** A month's name without the year (YYYY-MM), for chart labels. */
 export function formatMonthName(month: string, ctx: Pick<DocContext, 'language' | 'digits'>): string {
   const [y, m] = month.split('-').map(Number);

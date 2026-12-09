@@ -54,6 +54,7 @@ import { applyImport, exportItemsCsv, importChanges, previewImport } from './ser
 import { checkRange, salesReport, scaleForPrivacy, stockValueReport } from './services/reports.ts';
 import { checksReport, reviewFlag } from './services/checks.ts';
 import { BackupManager, type BackupHost } from './backup/manager.ts';
+import type { RemoteServer } from './remote/server.ts';
 import fs from 'node:fs';
 import { deleteExpense, listExpenseCategories, listExpenses, saveExpense, saveExpenseCategory } from './services/expenses.ts';
 import { buildXlsx, toCsv, type Cell, type Sheet } from './export/xlsx.ts';
@@ -70,7 +71,7 @@ import {
   type DocContext,
   type Table,
 } from '../shared/reportDoc.ts';
-import { dayOf } from '../shared/reports.ts';
+import { addDays, dayOf, rangeBounds } from '../shared/reports.ts';
 import { translate, hasKey } from '../renderer/i18n/i18n.ts';
 import { findTheme } from '../renderer/theme/themes.ts';
 import type { Language } from '../shared/types.ts';
@@ -98,7 +99,11 @@ export interface Platform {
   chooseFolder(): Promise<string | null>;
   /** File picker for a backup to restore. */
   chooseBackupFile(): Promise<string | null>;
+  /** The phone server (absent where there is none, e.g. inside a phone's own session). */
+  remote?: RemoteControl;
 }
+
+export type RemoteControl = Pick<RemoteServer, 'status' | 'configure' | 'pair' | 'revoke' | 'cancelPairing'>;
 
 const SETTINGS_ACTION: Record<SettingsKey, ActionKey> = {
   store: 'settings.store',
@@ -119,16 +124,18 @@ export class Api {
   private lastActivity = 0;
   readonly auth: Auth;
   readonly backups: BackupManager;
+  private readonly device: 'till' | 'remote';
   private readonly db: Db;
   private readonly platform: Platform;
   private readonly now: () => number;
   private readonly handlers: { [M in ApiMethod]: Handler<M> };
 
-  constructor(db: Db, platform: Platform, opts: { now?: () => number } = {}) {
+  constructor(db: Db, platform: Platform, opts: { now?: () => number; device?: 'till' | 'remote' } = {}) {
     this.db = db;
     this.platform = platform;
     this.now = opts.now ?? Date.now;
-    this.auth = new Auth(db, { now: this.now });
+    this.device = opts.device ?? 'till';
+    this.auth = new Auth(db, { now: this.now, device: this.device });
     this.backups = new BackupManager(db, platform.backupHost, this.now);
 
     const db_ = db;
@@ -148,6 +155,18 @@ export class Api {
         this.session = this.auth.login(String(a.code ?? ''));
         this.lastActivity = this.now();
         return this.status();
+      },
+      'auth.phoneLogin': (a) => {
+        // Phones sign in with a separate phone PIN, never a till code (see remote/server.ts).
+        if (this.device !== 'remote') throw new AppError('denied', 'Phones only.');
+        if (this.session) this.auth.logout(this.session);
+        this.session = this.auth.loginPhone(Number(a.userId), String(a.pin ?? ''));
+        this.lastActivity = this.now();
+        return this.status();
+      },
+      'phone.people': () => {
+        if (this.device !== 'remote') throw new AppError('denied', 'Phones only.');
+        return this.auth.phonePeople();
       },
       'auth.logout': () => {
         if (this.session) this.auth.logout(this.session);
@@ -608,7 +627,7 @@ export class Api {
           byRep: sessionLevel(db_, s, 'report.view_by_rep'),
           stock: sessionLevel(db_, s, 'report.view_inventory_value'),
           export: sessionLevel(db_, s, 'report.export'),
-          checks: s.mode === 'privacy' ? 'denied' : sessionLevel(db_, s, 'report.view_discrepancies'),
+          checks: hidesFigures(s) ? 'denied' : sessionLevel(db_, s, 'report.view_discrepancies'),
         };
       },
       'report.sales': (a) => this.buildSalesReport(a.range, a.approvalCode),
@@ -654,6 +673,81 @@ export class Api {
       'backup.restore': async (a) => {
         const actor = this.guard('backup.restore', a.approvalCode);
         return this.backups.restore(actor, a.source, a.password ?? null);
+      },
+      'remote.status': (a) => {
+        this.guard('remote.configure', a?.approvalCode ?? null);
+        return this.remote().status();
+      },
+      'remote.cancelPair': (a) => {
+        this.guard('remote.configure', a.approvalCode);
+        this.remote().cancelPairing();
+        return { ok: true as const };
+      },
+      'remote.myPin': () => {
+        const s = this.requireSession();
+        // Under duress this looks exactly as usual; only saving is quietly refused, like other blocked actions.
+        return { allowed: s.mode !== 'privacy' && sessionLevel(db_, s, 'remote.view') === 'allowed', hasPin: this.auth.hasPhonePin(s.userId) };
+      },
+      'remote.setMyPin': (a) => {
+        const s = this.requireSession();
+        if (this.device !== 'till' || s.mode !== 'normal' || sessionLevel(db_, s, 'remote.view') !== 'allowed') {
+          throw new AppError('denied', 'You don’t have access to this.', { action: 'remote.view' });
+        }
+        this.auth.setPhonePin(s, a.pin === null ? null : String(a.pin ?? ''));
+        return { allowed: true, hasPin: a.pin !== null };
+      },
+      'remote.configure': async (a) => {
+        const actor = this.guard('remote.configure', a.approvalCode);
+        return this.remote().configure(actor, { enabled: a.enabled, port: a.port });
+      },
+      'remote.pair': (a) => {
+        const actor = this.guard('remote.configure', a.approvalCode);
+        return this.remote().pair(actor);
+      },
+      'remote.revoke': (a) => {
+        const actor = this.guard('remote.configure', a.approvalCode);
+        return this.remote().revoke(actor, Number(a.id));
+      },
+      'phone.today': () => {
+        const s = this.requireSession();
+        if (sessionLevel(db_, s, 'remote.view') !== 'allowed') throw new AppError('denied', 'You don’t have access to this.', { action: 'remote.view' });
+        const today = dayOf(new Date(this.now()));
+        const report = this.buildSalesReport({ from: today, to: today }, null);
+        const scale = (f: number) => (report.scaled ? Math.round((f * privacyPct(db_)) / 100) : f);
+        // Yesterday up to the same time, for "how are we doing".
+        const nowMs = this.now();
+        const yStart = rangeBounds({ from: addDays(today, -1), to: addDays(today, -1) }).startIso;
+        const yNow = new Date(nowMs - 86_400_000).toISOString();
+        const ySales = db_.get<{ v: number | null }>("SELECT SUM(total_fils) AS v FROM sales WHERE status = 'completed' AND created_at >= ? AND created_at < ?", yStart, yNow)!.v ?? 0;
+        const yRefunds = db_.get<{ v: number | null }>('SELECT SUM(total_fils) AS v FROM refunds WHERE created_at >= ? AND created_at < ?', yStart, yNow)!.v ?? 0;
+        const shift = currentShift(db_);
+        const canCash = !hidesFigures(s) && sessionLevel(db_, s, 'shift.x_report') === 'allowed';
+        const recent = hidesFigures(s)
+          ? []
+          : db_
+              .all<{ receipt_no: number; created_at: string; total_fils: number; items_count: number; rep: string; status: 'completed' | 'voided' }>(
+                `SELECT s.receipt_no, s.created_at, s.total_fils, s.items_count, u.name AS rep, s.status
+                   FROM sales s JOIN users u ON u.id = s.rep_id WHERE s.created_at >= ? ORDER BY s.id DESC LIMIT 15`,
+                rangeBounds({ from: today, to: today }).startIso,
+              )
+              .map((r) => ({ receiptNo: r.receipt_no, at: r.created_at, totalFils: r.total_fils, items: r.items_count, rep: r.rep, status: r.status }));
+        return {
+          scaled: report.scaled,
+          netFils: report.summary.netFils,
+          salesCount: report.summary.salesCount,
+          itemsSold: report.summary.itemsSold,
+          avgSaleFils: report.summary.avgSaleFils,
+          refundsFils: report.summary.refundsFils,
+          yesterdaySoFarFils: scale(ySales - yRefunds),
+          byMethod: report.byMethod.map((m) => ({ method: m.method, amountFils: m.salesFils - m.refundsFils })),
+          shift: {
+            open: shift !== null,
+            openedAt: shift?.openedAt ?? null,
+            openedBy: shift?.openedBy ?? null,
+            expectedCashFils: shift && canCash ? shiftReport(db_, shift.id).expectedCashFils : null,
+          },
+          recent,
+        };
       },
       'checks.report': (a) => this.buildChecksReport(a.range, a.approvalCode),
       'checks.review': (a) => {
@@ -724,7 +818,7 @@ export class Api {
         const s = this.expenseViewAccess();
         const rows = listExpenses(db_, a.from, a.to);
         const out = { rows, totalFils: rows.reduce((t, e) => t + e.amountFils, 0), shiftOpen: currentShift(db_) !== null };
-        if (s.mode !== 'privacy') return out;
+        if (!hidesFigures(s)) return out;
         // Privacy view: amounts leave this process already scaled, like the reports.
         const pct = privacyPct(db_);
         const scale = (f: number) => Math.round((f * pct) / 100);
@@ -754,7 +848,12 @@ export class Api {
       byRep: sessionLevel(this.db, s, 'report.view_by_rep') === 'allowed',
     };
     const report = salesReport(this.db, r, access, getSettings(this.db).sales.taxRateBp);
-    return s.mode === 'privacy' ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+    return hidesFigures(s) ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+  }
+
+  private remote(): RemoteControl {
+    if (!this.platform.remote) throw new AppError('conflict', 'Phone access isn’t available here.');
+    return this.platform.remote;
   }
 
   /** Automatic backups (start, hourly, shift close, quit). Never lets a backup problem stop the till. */
@@ -771,7 +870,7 @@ export class Api {
     const s = this.requireSession();
     this.guard('report.view_discrepancies', approvalCode);
     // The privacy view shows scaled sales; real cash counts and amounts here would give them away.
-    if (s.mode === 'privacy') throw new AppError('denied', 'You don’t have access to this.', { action: 'report.view_discrepancies' });
+    if (hidesFigures(s)) throw new AppError('denied', 'You don’t have access to this.', { action: 'report.view_discrepancies' });
     const settings = getSettings(this.db).sales;
     return checksReport(this.db, range as never, {
       returnDays: settings.returnDays,
@@ -785,7 +884,7 @@ export class Api {
     const s = this.requireSession();
     this.guard('report.view_inventory_value', approvalCode);
     const report = stockValueReport(this.db);
-    return s.mode === 'privacy' ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+    return hidesFigures(s) ? scaleForPrivacy(report, privacyPct(this.db)) : report;
   }
 
   /** The list of expense types: anyone who may record an expense (even with approval) or see profit. */
@@ -836,6 +935,11 @@ export class Api {
 
   private requireSession(): Session {
     this.expireIfIdle();
+    // Someone switched off, moved to another role, or a special code turned off: that sign-in ends now.
+    if (this.session && !this.auth.stillValid(this.session)) {
+      this.auth.logout(this.session);
+      this.session = null;
+    }
     if (!this.session) throw new AppError('not_signed_in', 'Enter your code to continue.');
     this.lastActivity = this.now();
     return this.session;
@@ -912,7 +1016,7 @@ export class Api {
   /** Cost prices are shown to people who can change them or see profit; never in privacy view. */
   private canSeeCost(): boolean {
     const s = this.requireSession();
-    if (s.mode === 'privacy') return false;
+    if (hidesFigures(s)) return false;
     return sessionLevel(this.db, s, 'product.edit_cost') !== 'denied' || sessionLevel(this.db, s, 'report.view_profit') === 'allowed';
   }
 
@@ -997,4 +1101,13 @@ function tablesToSheets(title: string, period: string, tables: Table[]): Sheet[]
     if (tb.total) rows.push(tb.total.map((c, i) => (i === 0 && typeof c === 'string' ? { v: c, bold: true } : toCell(c))));
     return { name: tb.title, widths: tb.widths, rows };
   });
+}
+
+/**
+ * Privacy view shows reduced figures (and no cost or cash counts). Duress deliberately does NOT: every
+ * screen must look exactly as usual, or the person forcing the owner could tell (only exports, backups
+ * and staff/settings changes are quietly blocked, and the alarm is kept out of sight).
+ */
+function hidesFigures(s: { mode: string }): boolean {
+  return s.mode === 'privacy';
 }

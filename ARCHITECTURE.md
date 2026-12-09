@@ -188,6 +188,15 @@ All tables have `id` (integer PK), `created_at` and `updated_at` (UTC ISO). Name
   version, saves a `before_restore` backup, then swaps `pos.db` (keeping the old one beside it) and restarts.
 - Files are written to `*.partial` and renamed; copies on the drive are read back after writing.
 
+### Phone access
+- `RemoteServer` (main process) serves `phone.html` and `/api` over HTTPS on the LAN (port 8443 by default),
+  using a self-signed ECDSA certificate made on first use (`remote/cert.ts`, no libraries).
+- Pairing: a one-time link (QR, `shared/qr.ts`) valid 10 minutes gives the phone a random device key in a
+  Secure, HttpOnly, SameSite=Strict cookie; only its SHA-256 is stored (`remote_devices`), revocable.
+- Each phone gets its own `Api` instance (own sign-in and lockout, `device: 'remote'`); only methods in
+  `PHONE_METHODS` pass, only for sessions allowed `remote.view`; wrong codes from all phones together pause
+  phone sign-in and raise an alert. Requests must come from the page itself (Origin + `X-HFPOS` header).
+
 ### Printing, backups, audit
 - **receipt_templates**: `name`, `kind` (`sale` | `refund` | `shift`), `paper_width_mm`, `blocks_json`, `is_default`
 - **printers**: `name`, `transport` (`usb` | `network` | `driver`), `address`, `paper_width_mm`, `mode` (`raster` | `text`), `is_default`

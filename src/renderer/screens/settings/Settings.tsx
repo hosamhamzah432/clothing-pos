@@ -13,8 +13,9 @@ import { SalesTab } from './SalesTab.tsx';
 import { PrinterTab } from './PrinterTab.tsx';
 import { ReceiptDesignTab } from './ReceiptDesignTab.tsx';
 import { BackupTab } from './BackupTab.tsx';
+import { PhoneTab } from './PhoneTab.tsx';
 
-type Tab = 'store' | 'sales' | 'printer' | 'receipt' | 'appearance' | 'users' | 'permissions' | 'special' | 'security' | 'backup' | 'activity';
+type Tab = 'store' | 'sales' | 'printer' | 'receipt' | 'appearance' | 'users' | 'permissions' | 'special' | 'security' | 'backup' | 'phone' | 'activity';
 
 const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] }[] = [
   { id: 'store', label: 'settings.store', actions: ['settings.store'] },
@@ -27,6 +28,7 @@ const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] }[] = [
   { id: 'special', label: 'settings.specialCodes', actions: ['special_codes.manage'] },
   { id: 'security', label: 'settings.security', actions: ['settings.store'] },
   { id: 'backup', label: 'bk.title', actions: ['backup.run', 'backup.configure', 'backup.restore'] },
+  { id: 'phone', label: 'rm.title', actions: ['remote.configure', 'remote.view'] },
   { id: 'activity', label: 'settings.activity', actions: ['audit.view'] },
 ];
 
@@ -80,6 +82,7 @@ export function Settings() {
               canRestore={levels['backup.restore'] !== undefined && levels['backup.restore'] !== 'denied'}
             />
           )}
+          {current.id === 'phone' && <PhoneTab canConfigure={levels['remote.configure'] !== undefined && levels['remote.configure'] !== 'denied'} />}
           {current.id === 'activity' && <ActivityTab />}
         </div>
       </div>
