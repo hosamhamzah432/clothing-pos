@@ -656,3 +656,23 @@ kbd { font: inherit; font-size: 0.72rem; padding: 0 0.3rem; border: 1px solid cu
   .flag { grid-template-columns: minmax(0, 1fr) auto auto; }
   .flag .sev { grid-column: 1 / -1; }
 }
+
+/* ---------- Backups ---------- */
+.backup-health { gap: 1rem; border-inline-start: 4px solid var(--success); }
+.backup-health.tone-warn { border-inline-start-color: var(--warn); }
+.backup-health-main { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1rem; align-items: center; }
+.backup-health-main > svg { color: var(--success); }
+.tone-warn .backup-health-main > svg { color: var(--warn); }
+.backup-health h2 { font-size: var(--step-1); }
+.backup-health p { color: var(--ink-2); margin-block-start: 0.2rem; }
+.backup-facts { max-width: 560px; }
+.drive-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.path { font-family: var(--font-mono, ui-monospace, Consolas, monospace); font-size: var(--step--1); background: var(--surface-2); padding: 0.25rem 0.5rem; border-radius: var(--radius-sm); overflow-wrap: anywhere; }
+.pill-warn { background: color-mix(in srgb, var(--warn) 14%, var(--surface)); color: var(--warn); }
+.backup-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.backup-list + .backup-list { margin-block-start: 1rem; }
+.btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 85%, #000); }
+.btn-danger:disabled { opacity: 0.5; }
+.callout { padding: 0.75rem 1rem; border-radius: var(--radius-sm); background: var(--surface-2); }
+.callout-warn { background: color-mix(in srgb, var(--warn) 12%, var(--surface)); color: var(--ink); border-inline-start: 3px solid var(--warn); }

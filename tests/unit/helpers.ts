@@ -2,6 +2,44 @@ import { DatabaseSync } from 'node:sqlite';
 import { wrapDb, type Db, type RawDatabase } from '../../src/main/db/db.ts';
 import { migrate } from '../../src/main/db/migrations.ts';
 import { Api, type Platform } from '../../src/main/api.ts';
+import type { BackupHost } from '../../src/main/backup/manager.ts';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+/** Backup folders in a fresh temp folder; restores are recorded instead of restarting anything. */
+export function tempBackupHost(): BackupHost & { restored: { dbFile: string; logo: { name: string; data: Buffer } | null }[]; root: string } {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'hfpos-'));
+  fs.mkdirSync(path.join(root, 'data', 'assets'), { recursive: true });
+  const restored: { dbFile: string; logo: { name: string; data: Buffer } | null }[] = [];
+  return {
+    root,
+    restored,
+    dataDir: path.join(root, 'data'),
+    backupsDir: path.join(root, 'backups'),
+    tmpDir: path.join(root, 'tmp'),
+    appVersion: 'test',
+    inspectDatabase(file) {
+      const raw = new DatabaseSync(file, { readOnly: true });
+      try {
+        const ok = (raw.prepare('PRAGMA integrity_check').get() as { integrity_check: string }).integrity_check === 'ok';
+        const schema = (raw.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+        const hasSettings = !!raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get();
+        return { ok, schema, hasSettings };
+      } catch {
+        return { ok: false, schema: 0, hasSettings: false };
+      } finally {
+        raw.close();
+      }
+    },
+    async restore(dbFile, logo) {
+      // Keep a copy as the computer would (the original temp file is removed afterwards).
+      const kept = path.join(root, `restored-${restored.length + 1}.db`);
+      fs.copyFileSync(dbFile, kept);
+      restored.push({ dbFile: kept, logo });
+    },
+  };
+}
 
 export function memoryDb(): Db {
   const raw = new DatabaseSync(':memory:');
@@ -18,6 +56,9 @@ export const saved: { fileName: string; data: string | Uint8Array }[] = [];
 
 export const fakePlatform: Platform = {
   version: 'test',
+  backupHost: tempBackupHost(),
+  chooseFolder: async () => null,
+  chooseBackupFile: async () => null,
   readLogoDataUrl: () => null,
   chooseLogo: async () => 'data:image/png;base64,AAAA',
   removeLogo: () => {},

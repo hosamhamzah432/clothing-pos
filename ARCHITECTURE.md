@@ -179,6 +179,15 @@ All tables have `id` (integer PK), `created_at` and `updated_at` (UTC ISO). Name
 - Exports (PDF on A4, Excel .xlsx written without libraries, CSV with a byte-order mark for Arabic) go through a
   Save dialog and are logged.
 
+### Backups
+- One `.hfbackup` file: `HFPOSBK1` | manifest length | manifest JSON (date, store, schema, how to open) | payload.
+  The payload is a zip of `pos.db` (taken with `VACUUM INTO`, safe while running) and the logo; with a password
+  it is AES-256-GCM encrypted (key from scrypt), the manifest's visible fields bound in as associated data.
+- The key lives in internal settings (never sent to the screen), so this computer opens its own backups;
+  elsewhere the password is asked. Restoring checks the whole file, the database's integrity and schema
+  version, saves a `before_restore` backup, then swaps `pos.db` (keeping the old one beside it) and restarts.
+- Files are written to `*.partial` and renamed; copies on the drive are read back after writing.
+
 ### Printing, backups, audit
 - **receipt_templates**: `name`, `kind` (`sale` | `refund` | `shift`), `paper_width_mm`, `blocks_json`, `is_default`
 - **printers**: `name`, `transport` (`usb` | `network` | `driver`), `address`, `paper_width_mm`, `mode` (`raster` | `text`), `is_default`

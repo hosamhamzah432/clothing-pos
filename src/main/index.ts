@@ -6,6 +6,7 @@ import path from 'node:path';
 import { wrapDb, type RawDatabase } from './db/db.ts';
 import { migrate } from './db/migrations.ts';
 import { Api, type Platform } from './api.ts';
+import type { BackupHost } from './backup/manager.ts';
 import type { ApiMethod } from '../shared/api.ts';
 import { listPrinters, openCashDrawer, printReceipt, saveReceiptPdf, saveReportPdf } from './printing/printer.ts';
 
@@ -32,7 +33,71 @@ function findLogo(dir: string): string | null {
   return null;
 }
 
-function createPlatform(dir: string): Platform {
+function backupHost(dir: string, close: () => void): BackupHost {
+  return {
+    dataDir: dir,
+    // In Documents, where the owner can find them (and copy them by hand if they like).
+    backupsDir: path.join(app.getPath('documents'), 'Clothing POS Backups'),
+    tmpDir: path.join(app.getPath('userData'), 'tmp'),
+    appVersion: app.getVersion(),
+    inspectDatabase(file) {
+      let raw: Database.Database | null = null;
+      try {
+        raw = new Database(file, { readonly: true, fileMustExist: true });
+        const ok = raw.pragma('integrity_check', { simple: true }) === 'ok';
+        const schema = Number(raw.pragma('user_version', { simple: true }));
+        const hasSettings = !!raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get();
+        return { ok, schema, hasSettings };
+      } catch {
+        return { ok: false, schema: 0, hasSettings: false };
+      } finally {
+        raw?.close();
+      }
+    },
+    async restore(dbFile, logo) {
+      const live = path.join(dir, 'pos.db');
+      const incoming = `${live}.restoring`;
+      const aside = path.join(dir, `pos-before-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+      // 1. Put the backup's database next to the live one first (same drive, synced), while the till still runs.
+      fs.copyFileSync(dbFile, incoming);
+      const fd = fs.openSync(incoming, 'r+');
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      // 2. Only now close the live database, then swap by renames (instant, nothing half-copied).
+      close();
+      const moved: [string, string][] = [];
+      try {
+        for (const extra of ['', '-wal', '-shm']) {
+          if (fs.existsSync(live + extra)) {
+            // The journal files go with the old database, so nothing it had is lost.
+            fs.renameSync(live + extra, aside + extra);
+            moved.push([live + extra, aside + extra]);
+          }
+        }
+        fs.renameSync(incoming, live);
+        for (const ext of Object.keys(LOGO_TYPES)) fs.rmSync(path.join(dir, 'assets', `logo${ext}`), { force: true });
+        if (logo) fs.writeFileSync(path.join(dir, 'assets', logo.name), logo.data);
+      } catch (err) {
+        // Put everything back as it was: the shop keeps its current data.
+        for (const [from, to] of moved.reverse()) {
+          try {
+            if (!fs.existsSync(from)) fs.renameSync(to, from);
+          } catch {
+            /* the start-up check below recovers it */
+          }
+        }
+        fs.rmSync(incoming, { force: true });
+        dialog.showErrorBox('The backup could not be restored', `Nothing was changed. ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        // The database is closed either way, so start again cleanly.
+        app.relaunch();
+        app.exit(0);
+      }
+    },
+  };
+}
+
+function createPlatform(dir: string, close: () => void): Platform {
   const removeLogo = () => {
     for (const ext of Object.keys(LOGO_TYPES)) fs.rmSync(path.join(dir, 'assets', `logo${ext}`), { force: true });
   };
@@ -44,6 +109,17 @@ function createPlatform(dir: string): Platform {
   };
   return {
     version: app.getVersion(),
+    backupHost: backupHost(dir, close),
+    async chooseFolder() {
+      const options = { title: 'Choose the backup drive or folder', properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] };
+      const r = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+      return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+    },
+    async chooseBackupFile() {
+      const options = { title: 'Choose a backup', properties: ['openFile'] as 'openFile'[], filters: [{ name: 'Clothing POS backup', extensions: ['hfbackup'] }] };
+      const r = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+      return r.canceled || !r.filePaths[0] ? null : r.filePaths[0];
+    },
     readLogoDataUrl,
     removeLogo,
     printers: () => listPrinters(mainWindow),
@@ -93,7 +169,26 @@ function createPlatform(dir: string): Platform {
   };
 }
 
+/**
+ * If a restore was interrupted between moving the old database aside and putting the new one in place,
+ * the newest set-aside database is put back rather than starting an empty shop.
+ */
+function recoverInterruptedRestore(dir: string) {
+  const live = path.join(dir, 'pos.db');
+  if (fs.existsSync(live)) return;
+  if (fs.existsSync(`${live}.restoring`)) {
+    fs.renameSync(`${live}.restoring`, live);
+    return;
+  }
+  const aside = fs.readdirSync(dir).filter((n) => /^pos-before-restore-.*\.db$/.test(n)).sort().pop();
+  if (!aside) return;
+  for (const extra of ['', '-wal', '-shm']) {
+    if (fs.existsSync(path.join(dir, aside + extra))) fs.renameSync(path.join(dir, aside + extra), live + extra);
+  }
+}
+
 function openDatabase(dir: string) {
+  recoverInterruptedRestore(dir);
   const raw = new Database(path.join(dir, 'pos.db'));
   raw.pragma('journal_mode = WAL');
   raw.pragma('synchronous = FULL');
@@ -141,7 +236,23 @@ app.whenReady().then(() => {
     app.quit();
     return;
   }
-  const api = new Api(opened.db, createPlatform(dir));
+  const closeDb = () => {
+    try {
+      // Fold the journal into the database file before closing.
+      opened.raw.pragma('wal_checkpoint(TRUNCATE)');
+    } catch {
+      /* closing anyway */
+    }
+    try {
+      opened.raw.close();
+    } catch {
+      /* already closed */
+    }
+  };
+  const api = new Api(opened.db, createPlatform(dir, closeDb));
+  // Automatic backups: shortly after start (so opening stays quick), then checked every hour.
+  setTimeout(() => api.autoBackup(), 30_000);
+  setInterval(() => api.autoBackup(), 60 * 60_000);
 
   ipcMain.handle('api', (event, method: ApiMethod, args: unknown) => {
     if (event.sender !== mainWindow?.webContents) {
@@ -160,11 +271,8 @@ app.whenReady().then(() => {
   });
 
   app.on('before-quit', () => {
-    try {
-      opened.raw.close();
-    } catch {
-      /* already closed */
-    }
+    api.autoBackup('quit');
+    closeDb();
   });
 });
 

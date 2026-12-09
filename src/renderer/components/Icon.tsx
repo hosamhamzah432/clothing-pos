@@ -16,6 +16,8 @@ const PATHS: Record<string, string> = {
   search: 'M10.5 17.5a7 7 0 1 0 0-14 7 7 0 0 0 0 14Zm5-2 5 5',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0',
   chevronLeft: 'M14.5 6 8.5 12l6 6',
+  alert: 'M12 4 2.8 19.5h18.4L12 4Zm0 6v4.5m0 2.5h.01',
+  drive: 'M3.5 13.5h17v5h-17zM5 13.5l2-7.5h10l2 7.5M16.5 16h.01M14 16h.01',
   chevronRight: 'M9.5 6l6 6-6 6',
   // Expense categories
   x_rent: 'M4 11 12 4.5 20 11M6 9.5V20h12V9.5M10 20v-5h4v5',

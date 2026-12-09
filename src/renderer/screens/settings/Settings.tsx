@@ -12,8 +12,9 @@ import { ActivityTab } from './ActivityTab.tsx';
 import { SalesTab } from './SalesTab.tsx';
 import { PrinterTab } from './PrinterTab.tsx';
 import { ReceiptDesignTab } from './ReceiptDesignTab.tsx';
+import { BackupTab } from './BackupTab.tsx';
 
-type Tab = 'store' | 'sales' | 'printer' | 'receipt' | 'appearance' | 'users' | 'permissions' | 'special' | 'security' | 'activity';
+type Tab = 'store' | 'sales' | 'printer' | 'receipt' | 'appearance' | 'users' | 'permissions' | 'special' | 'security' | 'backup' | 'activity';
 
 const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] }[] = [
   { id: 'store', label: 'settings.store', actions: ['settings.store'] },
@@ -25,6 +26,7 @@ const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] }[] = [
   { id: 'permissions', label: 'settings.permissions', actions: ['permission.edit'] },
   { id: 'special', label: 'settings.specialCodes', actions: ['special_codes.manage'] },
   { id: 'security', label: 'settings.security', actions: ['settings.store'] },
+  { id: 'backup', label: 'bk.title', actions: ['backup.run', 'backup.configure', 'backup.restore'] },
   { id: 'activity', label: 'settings.activity', actions: ['audit.view'] },
 ];
 
@@ -71,6 +73,13 @@ export function Settings() {
           {current.id === 'permissions' && <PermissionsTab />}
           {current.id === 'special' && <SpecialCodesTab />}
           {current.id === 'security' && <SecurityTab />}
+          {current.id === 'backup' && (
+            <BackupTab
+              canRun={levels['backup.run'] !== undefined && levels['backup.run'] !== 'denied'}
+              canConfigure={levels['backup.configure'] !== undefined && levels['backup.configure'] !== 'denied'}
+              canRestore={levels['backup.restore'] !== undefined && levels['backup.restore'] !== 'denied'}
+            />
+          )}
           {current.id === 'activity' && <ActivityTab />}
         </div>
       </div>

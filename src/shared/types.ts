@@ -150,6 +150,8 @@ export interface ApiErrorShape {
     | 'approval_invalid'
     | 'not_found'
     | 'conflict'
+    | 'password_needed'
+    | 'wrong_password'
     | 'internal';
   message: string;
   action?: string;
