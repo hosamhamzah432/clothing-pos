@@ -112,8 +112,8 @@ test('alarms: wrong codes and the duress code are flagged, but never inside a du
   // The till is now locked for a while; a fresh start of the app (same database) can sign in again.
   const api2 = new Api(db, fakePlatform);
   await ok(api2.call('auth.login', { code: '9111' }));
-  const underDuress = await ok(api2.call('checks.report', { range: range() }));
-  assert.ok(!underDuress.flags.some((f) => f.kind === 'duress' || f.kind === 'failed_codes'), 'nothing hints at the alarm');
+  const underDuress = await api2.call('checks.report', { range: range() });
+  assert.equal(!underDuress.ok && underDuress.error.code, 'denied', 'checks (cash counts, alarms) aren’t shown under duress');
   for (const kind of ['duress', ['duress']]) {
     const alarm = await api2.call('checks.review', { kind: kind as string, refId: 1, note: '', range: range() });
     assert.ok(!alarm.ok, 'the alarm can’t be marked as seen from a duress session');

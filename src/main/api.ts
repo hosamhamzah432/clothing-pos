@@ -608,7 +608,7 @@ export class Api {
           byRep: sessionLevel(db_, s, 'report.view_by_rep'),
           stock: sessionLevel(db_, s, 'report.view_inventory_value'),
           export: sessionLevel(db_, s, 'report.export'),
-          checks: s.mode === 'privacy' ? 'denied' : sessionLevel(db_, s, 'report.view_discrepancies'),
+          checks: hidesFigures(s) ? 'denied' : sessionLevel(db_, s, 'report.view_discrepancies'),
         };
       },
       'report.sales': (a) => this.buildSalesReport(a.range, a.approvalCode),
@@ -724,7 +724,7 @@ export class Api {
         const s = this.expenseViewAccess();
         const rows = listExpenses(db_, a.from, a.to);
         const out = { rows, totalFils: rows.reduce((t, e) => t + e.amountFils, 0), shiftOpen: currentShift(db_) !== null };
-        if (s.mode !== 'privacy') return out;
+        if (!hidesFigures(s)) return out;
         // Privacy view: amounts leave this process already scaled, like the reports.
         const pct = privacyPct(db_);
         const scale = (f: number) => Math.round((f * pct) / 100);
@@ -754,7 +754,7 @@ export class Api {
       byRep: sessionLevel(this.db, s, 'report.view_by_rep') === 'allowed',
     };
     const report = salesReport(this.db, r, access, getSettings(this.db).sales.taxRateBp);
-    return s.mode === 'privacy' ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+    return hidesFigures(s) ? scaleForPrivacy(report, privacyPct(this.db)) : report;
   }
 
   /** Automatic backups (start, hourly, shift close, quit). Never lets a backup problem stop the till. */
@@ -771,7 +771,7 @@ export class Api {
     const s = this.requireSession();
     this.guard('report.view_discrepancies', approvalCode);
     // The privacy view shows scaled sales; real cash counts and amounts here would give them away.
-    if (s.mode === 'privacy') throw new AppError('denied', 'You don’t have access to this.', { action: 'report.view_discrepancies' });
+    if (hidesFigures(s)) throw new AppError('denied', 'You don’t have access to this.', { action: 'report.view_discrepancies' });
     const settings = getSettings(this.db).sales;
     return checksReport(this.db, range as never, {
       returnDays: settings.returnDays,
@@ -785,7 +785,7 @@ export class Api {
     const s = this.requireSession();
     this.guard('report.view_inventory_value', approvalCode);
     const report = stockValueReport(this.db);
-    return s.mode === 'privacy' ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+    return hidesFigures(s) ? scaleForPrivacy(report, privacyPct(this.db)) : report;
   }
 
   /** The list of expense types: anyone who may record an expense (even with approval) or see profit. */
@@ -912,7 +912,7 @@ export class Api {
   /** Cost prices are shown to people who can change them or see profit; never in privacy view. */
   private canSeeCost(): boolean {
     const s = this.requireSession();
-    if (s.mode === 'privacy') return false;
+    if (hidesFigures(s)) return false;
     return sessionLevel(this.db, s, 'product.edit_cost') !== 'denied' || sessionLevel(this.db, s, 'report.view_profit') === 'allowed';
   }
 
@@ -997,4 +997,9 @@ function tablesToSheets(title: string, period: string, tables: Table[]): Sheet[]
     if (tb.total) rows.push(tb.total.map((c, i) => (i === 0 && typeof c === 'string' ? { v: c, bold: true } : toCell(c))));
     return { name: tb.title, widths: tb.widths, rows };
   });
+}
+
+/** Privacy view and duress both show reduced figures (and no cost or cash counts); only privacy is told so. */
+function hidesFigures(s: { mode: string }): boolean {
+  return s.mode === 'privacy' || s.mode === 'duress';
 }

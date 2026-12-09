@@ -323,3 +323,16 @@ test('the expense list is only for people fully allowed; privacy view gets scale
   assert.equal(p.rows[0].amountFils, 270000);
   assert.equal(p.totalFils, 270000);
 });
+
+test('under duress, report figures are reduced like the privacy view and checks are hidden', async () => {
+  const { api, m } = await store();
+  await ok(api.call('shift.open', { openingCashFils: 0 }));
+  await ok(api.call('sale.complete', { sale: sale([line(m, 2)], [{ method: 'card', amountFils: 32000 }]), tokens: [] }));
+  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
+  await ok(api.call('special.save', { kind: 'duress', code: '9111', enabled: true }));
+  await ok(api.call('auth.login', { code: '9111' }));
+  const r = await ok(api.call('report.sales', { range: { from: today(), to: today() } }));
+  assert.equal(r.summary.netFils, Math.round(32000 * 0.3));
+  const checks = await api.call('checks.report', { range: { from: today(), to: today() } });
+  assert.equal(!checks.ok && checks.error.code, 'denied');
+});
