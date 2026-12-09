@@ -19,6 +19,14 @@ const REASON_KEY: Record<BackupReasonKey, MessageKey> = {
 
 const DAY = 86_400_000;
 
+/** Whole numbers typed with Western or Arabic-Indic digits. */
+const digitsOnly = (v: string) =>
+  v
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/\D/g, '')
+    .slice(0, 3);
+
 export function BackupTab({ canRun, canConfigure, canRestore }: { canRun: boolean; canConfigure: boolean; canRestore: boolean }) {
   const { t, run, toast, language, status: app, num } = useApp();
   const digits = app.settings.region.digits;
@@ -32,7 +40,8 @@ export function BackupTab({ canRun, canConfigure, canRestore }: { canRun: boolea
     run('backup.status', undefined).then(
       (s) => {
         setSt(s);
-        setKeep({ local: String(s.keepLocal), external: String(s.keepExternal) });
+        // Fill the "keep" fields once; later refreshes mustn't wipe what someone is typing.
+        setKeep((k) => (k.local === '' && k.external === '' ? { local: String(s.keepLocal), external: String(s.keepExternal) } : k));
       },
       () => setSt(null),
     );
@@ -57,7 +66,8 @@ export function BackupTab({ canRun, canConfigure, canRestore }: { canRun: boolea
         not_connected: 'bk.doneNoDrive',
         failed: 'bk.doneDriveFailed',
       };
-      toast(t(msg[r.external]), r.external === 'copied' || r.external === 'not_set' ? 'success' : 'error');
+      if (!r.local) toast(t('bk.doneDriveOnly'), 'error');
+      else toast(t(msg[r.external]), r.external === 'copied' || r.external === 'not_set' ? 'success' : 'error');
       load();
     } catch {
       /* shown as a toast */
@@ -82,7 +92,7 @@ export function BackupTab({ canRun, canConfigure, canRestore }: { canRun: boolea
   };
   const saveKeep = async () => {
     try {
-      setSt(await run('backup.configure', { keepLocal: Number(keep.local), keepExternal: Number(keep.external) }));
+      setSt(await run('backup.configure', { keepLocal: keep.local ? Number(keep.local) : undefined, keepExternal: keep.external ? Number(keep.external) : undefined }));
       toast(t('common.saved'), 'success');
     } catch {
       /* shown as a toast */
@@ -101,7 +111,9 @@ export function BackupTab({ canRun, canConfigure, canRestore }: { canRun: boolea
 
   // Overall health, said plainly.
   const driveAge = ageDays(st.lastExternal?.at);
-  const health: { tone: 'ok' | 'warn'; title: MessageKey; text: string } = !st.lastLocal
+  const health: { tone: 'ok' | 'warn'; title: MessageKey; text: string } = st.localProblem
+    ? { tone: 'warn', title: 'bk.h.localFailed', text: t('bk.h.localFailedText') }
+    : !st.lastLocal
     ? { tone: 'warn', title: 'bk.h.none', text: t('bk.h.noneText') }
     : !st.externalDir
       ? { tone: 'warn', title: 'bk.h.onlyHere', text: t('bk.h.onlyHereText') }
@@ -191,7 +203,7 @@ export function BackupTab({ canRun, canConfigure, canRestore }: { canRun: boolea
           {st.externalDir && st.externalConnected && (
             <BackupList title={t('bk.onDrive')} rows={st.external} when={when} size={size} canRestore={canRestore} onRestore={setRestoring} />
           )}
-          <p className="field-hint">{t('bk.where', { path: st.localDir })}</p>
+          <p className="field-hint">{t('bk.where')} <code className="path" dir="ltr">{st.localDir}</code></p>
         </section>
       )}
 
@@ -199,8 +211,8 @@ export function BackupTab({ canRun, canConfigure, canRestore }: { canRun: boolea
         <form className="panel" onSubmit={(e) => { e.preventDefault(); void saveKeep(); }}>
           <header className="panel-head"><h2>{t('bk.keep')}</h2><p className="muted">{t('bk.keepHelp')}</p></header>
           <div className="grid-2">
-            <Field label={t('bk.keepHere')}><input className="input input-num" inputMode="numeric" value={keep.local} onChange={(e) => setKeep({ ...keep, local: e.target.value.replace(/\D/g, '').slice(0, 3) })} /></Field>
-            <Field label={t('bk.keepDrive')}><input className="input input-num" inputMode="numeric" value={keep.external} onChange={(e) => setKeep({ ...keep, external: e.target.value.replace(/\D/g, '').slice(0, 3) })} /></Field>
+            <Field label={t('bk.keepHere')}><input className="input input-num" inputMode="numeric" value={keep.local} onChange={(e) => setKeep({ ...keep, local: digitsOnly(e.target.value) })} /></Field>
+            <Field label={t('bk.keepDrive')}><input className="input input-num" inputMode="numeric" value={keep.external} onChange={(e) => setKeep({ ...keep, external: digitsOnly(e.target.value) })} /></Field>
           </div>
           <div className="form-actions"><button type="submit" className="btn btn-primary">{t('common.save')}</button></div>
         </form>
@@ -319,6 +331,9 @@ function RestoreDialog({ backup, when, onClose }: { backup: BackupInfo; when(iso
       if (e instanceof ApiError) {
         if (e.shape.code === 'password_needed') setNeedPw(true);
         setError(e.shape.code === 'password_needed' ? t('bk.pwNeeded') : e.shape.code === 'wrong_password' ? t('bk.pwWrong') : e.shape.message);
+      } else {
+        // Approval cancelled: nothing was checked.
+        setError(t('bk.notChecked'));
       }
     } finally {
       setBusy(false);
@@ -362,7 +377,7 @@ function RestoreDialog({ backup, when, onClose }: { backup: BackupInfo; when(iso
       </dl>
       {needPw && !checked && (
         <Field label={t('bk.pwThis')} hint={t('bk.pwThisHint')}>
-          <input className="input" type="password" dir="ltr" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && password && void check()} autoFocus />
+          <input className="input" type="password" dir="ltr" value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && password && !busy && void check()} autoFocus />
         </Field>
       )}
       {checked && (
@@ -373,7 +388,7 @@ function RestoreDialog({ backup, when, onClose }: { backup: BackupInfo; when(iso
           </Field>
         </>
       )}
-      {!checked && !needPw && !error && <p className="muted">{t('bk.checking')}</p>}
+      {!checked && busy && <p className="muted">{t('bk.checking')}</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </Modal>
   );

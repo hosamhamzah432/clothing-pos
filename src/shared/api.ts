@@ -186,7 +186,7 @@ export interface ApiMethods {
   'report.stock': { args: WithApproval; result: StockValueReport };
   // Backups
   'backup.status': { args: void; result: BackupStatus };
-  'backup.run': { args: WithApproval; result: { local: BackupInfo; external: 'copied' | 'not_set' | 'not_connected' | 'failed' } };
+  'backup.run': { args: WithApproval; result: { local: BackupInfo | null; external: 'copied' | 'not_set' | 'not_connected' | 'failed' } };
   'backup.chooseFolder': { args: WithApproval; result: BackupStatus };
   'backup.configure': { args: WithApproval & { externalDir?: null; keepLocal?: number; keepExternal?: number }; result: BackupStatus };
   'backup.setPassword': { args: WithApproval & { password: string | null }; result: BackupStatus };

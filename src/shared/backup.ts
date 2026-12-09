@@ -26,6 +26,8 @@ export interface BackupStatus {
   lastLocal: { at: string; name: string; reason: BackupReasonKey } | null;
   lastExternal: { at: string; name: string } | null;
   externalProblem: { at: string; kind: 'not_connected' | 'failed'; message: string } | null;
+  /** Saving on this computer failed last time (Documents blocked or full). */
+  localProblem: { at: string; message: string } | null;
   local: BackupInfo[];
   external: BackupInfo[];
 }

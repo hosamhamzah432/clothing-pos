@@ -33,7 +33,10 @@ export function tempBackupHost(): BackupHost & { restored: { dbFile: string; log
       }
     },
     async restore(dbFile, logo) {
-      restored.push({ dbFile, logo });
+      // Keep a copy as the computer would (the original temp file is removed afterwards).
+      const kept = path.join(root, `restored-${restored.length + 1}.db`);
+      fs.copyFileSync(dbFile, kept);
+      restored.push({ dbFile: kept, logo });
     },
   };
 }

@@ -32,6 +32,8 @@ export interface BackupManifest {
   iv?: string;
   /** Identifies the password's key, so the same computer can open its own backups without asking. */
   keyId?: string;
+  /** Which shop install made it: tidying a shared folder only ever removes this install's own backups. */
+  install?: string;
 }
 
 export interface BackupKey {
@@ -92,6 +94,7 @@ export function buildBackup(input: {
   reason: BackupReason;
   createdAt: string;
   key: BackupKey | null;
+  install?: string;
 }): { bytes: Buffer; manifest: BackupManifest } {
   const files = [{ name: 'pos.db', data: new Uint8Array(input.db) }];
   if (input.logo) files.push({ name: `assets/${input.logo.name}`, data: new Uint8Array(input.logo.data) });
@@ -106,6 +109,7 @@ export function buildBackup(input: {
     bytes: zip.length,
     sha256: crypto.createHash('sha256').update(zip).digest('hex'),
     encrypted: false,
+    ...(input.install ? { install: input.install } : {}),
   };
   let payload = zip;
   if (input.key) {
@@ -128,12 +132,25 @@ export function writeAtomic(file: string, bytes: Uint8Array): void {
   const tmp = `${file}.partial`;
   const fd = fs.openSync(tmp, 'w');
   try {
-    fs.writeSync(fd, bytes);
+    // A single write may write less than asked (USB sticks, network folders): keep going until all is down.
+    for (let off = 0; off < bytes.length; ) off += fs.writeSync(fd, bytes, off, bytes.length - off);
     fs.fsyncSync(fd);
-  } finally {
+  } catch (err) {
     fs.closeSync(fd);
+    fs.rmSync(tmp, { force: true });
+    throw err;
   }
+  fs.closeSync(fd);
   fs.renameSync(tmp, file);
+}
+
+/** Reads a written file back in full and compares it, so a failing drive can't pass for a good copy. */
+export function verifyWritten(file: string, bytes: Uint8Array): void {
+  const back = fs.readFileSync(file);
+  const want = crypto.createHash('sha256').update(bytes).digest('hex');
+  if (back.length !== bytes.length || crypto.createHash('sha256').update(back).digest('hex') !== want) {
+    throw new Error('The copy on the drive doesn’t match what was written.');
+  }
 }
 
 export function backupFileName(store: string, createdAt: Date, reason: BackupReason): string {
@@ -241,9 +258,16 @@ export interface BackupEntry {
 
 /** Backups in a folder, newest first. Files that aren't backups (or are damaged) are skipped. */
 export function listBackups(dir: string): BackupEntry[] {
-  if (!dir || !fs.existsSync(dir)) return [];
+  if (!dir) return [];
+  let names: string[];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    // Missing, unplugged or blocked: nothing to list (the status says why elsewhere).
+    return [];
+  }
   const out: BackupEntry[] = [];
-  for (const name of fs.readdirSync(dir)) {
+  for (const name of names) {
     if (!name.endsWith(BACKUP_EXT)) continue;
     const file = path.join(dir, name);
     try {
@@ -256,11 +280,21 @@ export function listBackups(dir: string): BackupEntry[] {
   return out.sort((a, b) => b.manifest.createdAt.localeCompare(a.manifest.createdAt) || b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
 }
 
-/** Keeps the newest `keep` backups, deleting only files this app made. */
-export function pruneBackups(dir: string, keep: number): number {
-  const all = listBackups(dir);
+/**
+ * Keeps this install's newest `keep` backups. Backups made by another shop or another copy of the app,
+ * and anything without our install id (kept by hand, older formats), are never touched. Ranked by when
+ * the file was written, not the date inside it, so a computer clock that was once wrong can't make new
+ * backups look old; the file just written (`protect`) is always kept.
+ */
+export function pruneBackups(dir: string, keep: number, install: string, protect?: string): number {
+  const ours = listBackups(dir)
+    .filter((b) => b.manifest.install === install)
+    .sort((a, b) => b.mtimeMs - a.mtimeMs || b.name.localeCompare(a.name));
+  const keepN = Math.max(1, keep);
+  const protectedHere = protect !== undefined && ours.some((b) => b.name === protect);
+  const others = ours.filter((b) => b.name !== protect);
   let removed = 0;
-  for (const b of all.slice(Math.max(1, keep))) {
+  for (const b of others.slice(Math.max(0, protectedHere ? keepN - 1 : keepN))) {
     try {
       fs.rmSync(path.join(dir, b.name));
       removed += 1;
@@ -268,9 +302,21 @@ export function pruneBackups(dir: string, keep: number): number {
       /* in use or read-only: leave it */
     }
   }
-  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-    // Leftovers from a backup that was interrupted.
-    if (name.endsWith(`${BACKUP_EXT}.partial`)) fs.rmSync(path.join(dir, name), { force: true });
+  let leftovers: string[] = [];
+  try {
+    leftovers = fs.readdirSync(dir);
+  } catch {
+    /* nothing to tidy */
+  }
+  for (const name of leftovers) {
+    // Leftovers from an interrupted backup; only old ones, so another computer's backup in progress is safe.
+    if (!name.endsWith(`${BACKUP_EXT}.partial`)) continue;
+    const file = path.join(dir, name);
+    try {
+      if (Date.now() - fs.statSync(file).mtimeMs > 86_400_000) fs.rmSync(file, { force: true });
+    } catch {
+      /* gone already */
+    }
   }
   return removed;
 }

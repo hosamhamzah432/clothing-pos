@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Db } from '../db/db.ts';
@@ -17,6 +18,7 @@ import {
   pruneBackups,
   readManifest,
   snapshotDatabase,
+  verifyWritten,
   writeAtomic,
   type BackupContents,
   type BackupEntry,
@@ -49,6 +51,7 @@ interface Config {
 
 interface State {
   lastLocal?: { at: string; name: string; reason: BackupReason };
+  localProblem?: { at: string; message: string };
   lastExternal?: { at: string; name: string };
   externalProblem?: { at: string; kind: 'not_connected' | 'failed'; message: string };
 }
@@ -57,6 +60,20 @@ const DEFAULT_CONFIG: Config = { externalDir: null, keepLocal: 30, keepExternal:
 /** An automatic backup is due once the last one is this old. */
 const AUTO_EVERY_MS = 20 * 60 * 60 * 1000;
 const LOGO_RE = /^logo\.(png|jpe?g|svg|webp)$/i;
+
+/** Same folder, however it's spelled (Windows ignores case; links and junctions resolved). */
+function sameFolder(a: string, b: string): boolean {
+  const real = (p: string) => {
+    try {
+      return fs.realpathSync.native(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const x = real(a);
+  const y = real(b);
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+}
 
 export class BackupManager {
   /** A file chosen with the Open dialog, waiting to be checked or restored. */
@@ -74,6 +91,16 @@ export class BackupManager {
 
   private config(): Config {
     return { ...DEFAULT_CONFIG, ...(getInternal<Partial<Config>>(this.db, 'backup') ?? {}) };
+  }
+
+  /** This install's id, written into every backup so tidying a shared folder leaves others' files alone. */
+  private install(): string {
+    let id = getInternal<string>(this.db, 'backup_install');
+    if (!id) {
+      id = crypto.randomBytes(8).toString('hex');
+      setInternal(this.db, 'backup_install', id);
+    }
+    return id;
   }
 
   private state(): State {
@@ -122,19 +149,22 @@ export class BackupManager {
       lastLocal: st.lastLocal ?? null,
       lastExternal: st.lastExternal ?? null,
       externalProblem: st.externalProblem ?? null,
+      localProblem: st.localProblem ?? null,
       local: listBackups(this.host.backupsDir).map((e) => this.info(e, 'local')),
       external: connected && c.externalDir ? listBackups(c.externalDir).map((e) => this.info(e, 'external')) : [],
     };
   }
 
   /** Makes a backup on this computer and copies it to the drive when one is set and plugged in. */
-  run(reason: BackupReason, actor?: Actor): { local: BackupInfo; external: 'copied' | 'not_set' | 'not_connected' | 'failed' } {
+  run(reason: BackupReason, actor?: Actor): { local: BackupInfo | null; external: 'copied' | 'not_set' | 'not_connected' | 'failed' } {
     if (this.running) throw new AppError('conflict', 'A backup is already being made.');
     this.running = true;
     try {
       const c = this.config();
+      const install = this.install();
       const settings = getSettings(this.db);
       const created = new Date(this.now());
+      const at = created.toISOString();
       const schema = this.db.get<{ user_version: number }>('PRAGMA user_version')!.user_version;
       const { bytes } = buildBackup({
         db: snapshotDatabase(this.db, this.host.tmpDir),
@@ -143,16 +173,30 @@ export class BackupManager {
         schema,
         store: settings.store.name || settings.store.nameAr || '',
         reason,
-        createdAt: created.toISOString(),
+        createdAt: at,
         key: c.key,
+        install,
       });
       let name = backupFileName(settings.store.name || 'Backup', created, reason);
       // Two backups in the same second (a quick double press) get distinct names.
-      for (let n = 2; fs.existsSync(path.join(this.host.backupsDir, name)); n++) name = name.replace(BACKUP_EXT, `-${n}${BACKUP_EXT}`);
-      writeAtomic(path.join(this.host.backupsDir, name), bytes);
-      pruneBackups(this.host.backupsDir, c.keepLocal);
-      const at = created.toISOString();
-      this.saveState({ lastLocal: { at, name, reason } });
+      const taken = (n: string) => fs.existsSync(path.join(this.host.backupsDir, n)) || (!!c.externalDir && fs.existsSync(path.join(c.externalDir, n)));
+      for (let n = 2; taken(name); n++) name = backupFileName(settings.store.name || 'Backup', created, reason).replace(BACKUP_EXT, `-${n}${BACKUP_EXT}`);
+
+      // This computer and the drive are tried separately: one failing never stops the other.
+      let local: BackupInfo | null = null;
+      try {
+        const file = path.join(this.host.backupsDir, name);
+        writeAtomic(file, bytes);
+        verifyWritten(file, bytes);
+        pruneBackups(this.host.backupsDir, c.keepLocal, install, name);
+        const st = this.state();
+        delete st.localProblem;
+        setInternal(this.db, 'backup_state', { ...st, lastLocal: { at, name, reason } });
+        const entry = listBackups(this.host.backupsDir).find((e) => e.name === name);
+        local = entry ? this.info(entry, 'local') : null;
+      } catch (err) {
+        this.saveState({ localProblem: { at, message: err instanceof Error ? err.message : String(err) } });
+      }
 
       let external: 'copied' | 'not_set' | 'not_connected' | 'failed' = 'not_set';
       if (c.externalDir) {
@@ -161,10 +205,11 @@ export class BackupManager {
           this.saveState({ externalProblem: { at, kind: 'not_connected', message: '' } });
         } else {
           try {
-            writeAtomic(path.join(c.externalDir, name), bytes);
-            // Read it back: a backup on a failing stick is worse than none.
-            readManifest(path.join(c.externalDir, name));
-            pruneBackups(c.externalDir, c.keepExternal);
+            const file = path.join(c.externalDir, name);
+            writeAtomic(file, bytes);
+            // Read it all back: a backup on a failing stick is worse than none.
+            verifyWritten(file, bytes);
+            pruneBackups(c.externalDir, c.keepExternal, install, name);
             external = 'copied';
             const st = this.state();
             delete st.externalProblem;
@@ -175,9 +220,9 @@ export class BackupManager {
           }
         }
       }
-      if (actor) audit(this.db, actor, { action: 'backup.run', entity: 'backup', after: { name, reason, external } });
-      const entry = listBackups(this.host.backupsDir).find((e) => e.name === name)!;
-      return { local: this.info(entry, 'local'), external };
+      if (actor) audit(this.db, actor, { action: 'backup.run', entity: 'backup', after: { name, reason, local: local !== null, external } });
+      if (!local && external !== 'copied') throw new AppError('conflict', 'The backup couldn’t be saved on this computer or the drive.');
+      return { local, external };
     } finally {
       this.running = false;
     }
@@ -186,7 +231,9 @@ export class BackupManager {
   /** Called on start, every hour and at shift close: backs up when the last automatic one is old enough. */
   autoIfDue(reason: BackupReason = 'auto'): boolean {
     const last = this.state().lastLocal?.at;
-    const age = last ? this.now() - Date.parse(last) : Infinity;
+    // A last backup "in the future" means the clock was wrong then (or is now): treat it as due.
+    const raw = last ? this.now() - Date.parse(last) : Infinity;
+    const age = raw < 0 || Number.isNaN(raw) ? Infinity : raw;
     // Shift close always; closing the app only if nothing was saved in the last hour (restarts don't
     // crowd out the daily backups); otherwise once a day.
     const due = reason === 'shift_close' || (reason === 'quit' ? age >= 3600_000 : age >= AUTO_EVERY_MS);
@@ -211,7 +258,7 @@ export class BackupManager {
       keepLocal: keep(input.keepLocal, c.keepLocal),
       keepExternal: keep(input.keepExternal, c.keepExternal),
     };
-    if (next.externalDir && path.resolve(next.externalDir) === path.resolve(this.host.backupsDir)) {
+    if (next.externalDir && sameFolder(next.externalDir, this.host.backupsDir)) {
       throw invalid('Choose a folder on another drive, not the one on this computer.');
     }
     setInternal(this.db, 'backup', next);
@@ -299,6 +346,11 @@ export class BackupManager {
       fs.rmSync(dbFile, { force: true });
       throw new AppError('invalid_input', 'The data inside this backup is damaged, so it can’t be restored.');
     }
+    // The database's own version decides, not only what the file says about itself.
+    if (inspected.schema > MIGRATIONS.length) {
+      fs.rmSync(dbFile, { force: true });
+      throw new AppError('invalid_input', 'This backup was made by a newer version of the app. Update the app first.');
+    }
     const st = fs.statSync(file);
     const entry = { name: path.basename(file), manifest: contents.manifest, size: st.size, mtimeMs: st.mtimeMs };
     return { info: this.info(entry, source.where), dbFile, contents };
@@ -307,9 +359,14 @@ export class BackupManager {
   /** Saves today's data first, then hands the checked backup to the computer to swap in and restart. */
   async restore(actor: Actor, source: BackupSource, password: string | null): Promise<BackupInfo> {
     const { info, dbFile, contents } = this.check(source, password);
-    this.run('before_restore');
-    audit(this.db, actor, { action: 'backup.restore', entity: 'backup', after: { name: info.name, createdAt: info.createdAt } });
-    await this.host.restore(dbFile, contents.logo && LOGO_RE.test(contents.logo.name) ? contents.logo : null);
-    return info;
+    try {
+      this.run('before_restore');
+      audit(this.db, actor, { action: 'backup.restore', entity: 'backup', after: { name: info.name, createdAt: info.createdAt } });
+      await this.host.restore(dbFile, contents.logo && LOGO_RE.test(contents.logo.name) ? contents.logo : null);
+      return info;
+    } finally {
+      // Never leave an unlocked copy of the shop's data lying around (the host moves it in on success).
+      fs.rmSync(dbFile, { force: true });
+    }
   }
 }

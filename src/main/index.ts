@@ -55,18 +55,44 @@ function backupHost(dir: string, close: () => void): BackupHost {
       }
     },
     async restore(dbFile, logo) {
-      close();
       const live = path.join(dir, 'pos.db');
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      // The data being replaced stays next to it, just in case.
-      if (fs.existsSync(live)) fs.renameSync(live, path.join(dir, `pos-before-restore-${stamp}.db`));
-      for (const extra of ['-wal', '-shm']) fs.rmSync(live + extra, { force: true });
-      fs.copyFileSync(dbFile, live);
-      fs.rmSync(dbFile, { force: true });
-      for (const ext of Object.keys(LOGO_TYPES)) fs.rmSync(path.join(dir, 'assets', `logo${ext}`), { force: true });
-      if (logo) fs.writeFileSync(path.join(dir, 'assets', logo.name), logo.data);
-      app.relaunch();
-      app.exit(0);
+      const incoming = `${live}.restoring`;
+      const aside = path.join(dir, `pos-before-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+      // 1. Put the backup's database next to the live one first (same drive, synced), while the till still runs.
+      fs.copyFileSync(dbFile, incoming);
+      const fd = fs.openSync(incoming, 'r+');
+      fs.fsyncSync(fd);
+      fs.closeSync(fd);
+      // 2. Only now close the live database, then swap by renames (instant, nothing half-copied).
+      close();
+      const moved: [string, string][] = [];
+      try {
+        for (const extra of ['', '-wal', '-shm']) {
+          if (fs.existsSync(live + extra)) {
+            // The journal files go with the old database, so nothing it had is lost.
+            fs.renameSync(live + extra, aside + extra);
+            moved.push([live + extra, aside + extra]);
+          }
+        }
+        fs.renameSync(incoming, live);
+        for (const ext of Object.keys(LOGO_TYPES)) fs.rmSync(path.join(dir, 'assets', `logo${ext}`), { force: true });
+        if (logo) fs.writeFileSync(path.join(dir, 'assets', logo.name), logo.data);
+      } catch (err) {
+        // Put everything back as it was: the shop keeps its current data.
+        for (const [from, to] of moved.reverse()) {
+          try {
+            if (!fs.existsSync(from)) fs.renameSync(to, from);
+          } catch {
+            /* the start-up check below recovers it */
+          }
+        }
+        fs.rmSync(incoming, { force: true });
+        dialog.showErrorBox('The backup could not be restored', `Nothing was changed. ${err instanceof Error ? err.message : String(err)}`);
+      } finally {
+        // The database is closed either way, so start again cleanly.
+        app.relaunch();
+        app.exit(0);
+      }
     },
   };
 }
@@ -143,7 +169,26 @@ function createPlatform(dir: string, close: () => void): Platform {
   };
 }
 
+/**
+ * If a restore was interrupted between moving the old database aside and putting the new one in place,
+ * the newest set-aside database is put back rather than starting an empty shop.
+ */
+function recoverInterruptedRestore(dir: string) {
+  const live = path.join(dir, 'pos.db');
+  if (fs.existsSync(live)) return;
+  if (fs.existsSync(`${live}.restoring`)) {
+    fs.renameSync(`${live}.restoring`, live);
+    return;
+  }
+  const aside = fs.readdirSync(dir).filter((n) => /^pos-before-restore-.*\.db$/.test(n)).sort().pop();
+  if (!aside) return;
+  for (const extra of ['', '-wal', '-shm']) {
+    if (fs.existsSync(path.join(dir, aside + extra))) fs.renameSync(path.join(dir, aside + extra), live + extra);
+  }
+}
+
 function openDatabase(dir: string) {
+  recoverInterruptedRestore(dir);
   const raw = new Database(path.join(dir, 'pos.db'));
   raw.pragma('journal_mode = WAL');
   raw.pragma('synchronous = FULL');
@@ -192,6 +237,12 @@ app.whenReady().then(() => {
     return;
   }
   const closeDb = () => {
+    try {
+      // Fold the journal into the database file before closing.
+      opened.raw.pragma('wal_checkpoint(TRUNCATE)');
+    } catch {
+      /* closing anyway */
+    }
     try {
       opened.raw.close();
     } catch {
