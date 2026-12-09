@@ -35,12 +35,12 @@ const PAIR_MS = 10 * 60_000;
 const COOKIE = 'hfpos_device';
 const MAX_BODY = 64 * 1024;
 /** Wrong codes from all phones together before phone sign-in pauses. */
-const REMOTE_FAILS = 10;
+const REMOTE_FAILS = 20;
 const REMOTE_WINDOW_MS = 15 * 60_000;
 const REMOTE_LOCK_MS = 15 * 60_000;
-const OPEN_METHODS = new Set(['app.status', 'auth.phoneLogin', 'auth.logout']);
-/** Phone sign-in turns itself off after this many pauses in a day, until the owner turns it on again. */
-const LOCKS_BEFORE_OFF = 3;
+const OPEN_METHODS = new Set(['app.status', 'phone.people', 'auth.phoneLogin', 'auth.logout']);
+/** Wrong PINs from one phone before that phone is removed (it would need pairing again at the till). */
+const DEVICE_FAILS = 10;
 const TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -86,9 +86,8 @@ export class RemoteServer {
   private readonly apis = new Map<number, PhoneApi>();
   private readonly seen = new Map<number, number>();
   private failures: number[] = [];
+  private readonly deviceFailures = new Map<number, number[]>();
   private lockedUntil = 0;
-  /** Why phone access switched itself off, for the Settings screen. */
-  private offReason: 'too_many_wrong' | null = null;
 
   constructor(opts: { db: Db; staticDir: string; makeApi: () => PhoneApi; now?: () => number; addresses?: () => string[] }) {
     this.db = opts.db;
@@ -182,7 +181,7 @@ export class RemoteServer {
       port: this.runningPort || c.port,
       addresses: this.addresses(),
       fingerprint: id?.fingerprint ?? null,
-      error: c.enabled ? this.error : this.offReason,
+      error: c.enabled ? this.error : null,
       devices: this.db
         .all<{ id: number; name: string; created_at: string; last_seen_at: string | null; last_user: string | null; revoked_at: string | null }>(
           `SELECT d.id, d.name, d.created_at, d.last_seen_at, u.name AS last_user, d.revoked_at
@@ -198,7 +197,6 @@ export class RemoteServer {
     if (!Number.isInteger(port) || ((port < 1024 || port > 65535) && port !== 0)) throw invalid('Choose a port between 1024 and 65535.');
     const next: Config = { enabled: input.enabled ?? c.enabled, port };
     setInternal(this.db, 'remote', next);
-    if (next.enabled) this.offReason = null;
     this.pairings.clear();
     audit(this.db, actor, { action: 'remote.configure', entity: 'remote', before: c, after: next });
     await this.apply();
@@ -334,15 +332,13 @@ export class RemoteServer {
       const wrong = { ok: false, error: { code: 'invalid_code', message: 'That PIN isn’t right.' } };
       const r = await api.call(method, args);
       if (!r.ok) {
-        if (r.error.code === 'invalid_code' || r.error.code === 'locked') this.noteFailure();
+        if (r.error.code === 'invalid_code' || r.error.code === 'locked') this.noteFailure(deviceId);
         return this.json(res, 200, r.error.code === 'locked' ? r : wrong);
       }
-      // Signed in: only people allowed phone access stay signed in. The answer is the same as a wrong
-      // PIN (and counts as one), so a phone can't be used to find out which numbers are real.
+      // Signed in (people without phone access already failed like a wrong PIN, before any sign-in).
       const session = (r.data as { session: Session | null }).session;
       if (!session || sessionLevel(this.db, session, 'remote.view') !== 'allowed') {
         await api.call('auth.logout', undefined);
-        this.noteFailure();
         return this.json(res, 200, wrong);
       }
       this.touch(deviceId, session.userId, true);
@@ -359,25 +355,31 @@ export class RemoteServer {
     this.json(res, 200, await api.call(method, args));
   }
 
-  private noteFailure() {
+  /**
+   * Wrong PINs: a phone that keeps guessing is removed (and the owner alerted) without affecting other
+   * phones; a burst from several phones together pauses phone sign-in for a while.
+   */
+  private noteFailure(deviceId: number) {
     const now = this.now();
+    const mine = (this.deviceFailures.get(deviceId) ?? []).filter((t) => now - t < 24 * 3600_000);
+    mine.push(now);
+    this.deviceFailures.set(deviceId, mine);
+    if (mine.length >= DEVICE_FAILS) {
+      this.deviceFailures.delete(deviceId);
+      const row = this.db.get<{ name: string }>('SELECT name FROM remote_devices WHERE id = ? AND revoked_at IS NULL', deviceId);
+      if (row) {
+        this.db.run("UPDATE remote_devices SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", deviceId);
+        this.apis.delete(deviceId);
+        audit(this.db, { userId: null, device: 'remote' }, { action: 'remote.revoke', entity: 'remote_device', entityId: deviceId, after: { name: row.name, reason: 'wrong PINs' } });
+      }
+      addAlert(this.db, 'failed_codes', { attempts: mine.length, device: 'remote', removed: row?.name ?? null });
+    }
     this.failures = this.failures.filter((t) => now - t < REMOTE_WINDOW_MS);
     this.failures.push(now);
     if (this.failures.length >= REMOTE_FAILS) {
       this.lockedUntil = now + REMOTE_LOCK_MS;
       addAlert(this.db, 'failed_codes', { attempts: this.failures.length, device: 'remote' });
       this.failures = [];
-      // Kept in the database so a restart doesn't reset it: after repeated pauses in a day, phone
-      // access turns itself off until the owner turns it on again at the till.
-      const locks = (getInternal<number[]>(this.db, 'remote_locks') ?? []).filter((t) => now - t < 86_400_000);
-      locks.push(now);
-      setInternal(this.db, 'remote_locks', locks);
-      if (locks.length >= LOCKS_BEFORE_OFF) {
-        setInternal(this.db, 'remote', { ...this.config(), enabled: false });
-        setInternal(this.db, 'remote_locks', []);
-        this.offReason = 'too_many_wrong';
-        void this.stop();
-      }
     }
   }
 

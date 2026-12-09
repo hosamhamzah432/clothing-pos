@@ -26,10 +26,8 @@ interface UserAuthRow {
   is_admin: number;
 }
 
-/** Phone PINs get their own lookup space, so a PIN never matches a till code's lookup. */
-function phoneLookup(db: Db, pin: string): string {
-  return codeLookup(installSecret(db), `phone:${pin}`);
-}
+/** Compared against when there is no PIN to check, so a miss takes as long as a hit. */
+const DUMMY_HASH = hashCode('000000-not-a-pin');
 
 const SELECT_AUTH = `
   SELECT u.id, u.name, u.code_hash, u.language, u.role_id, r.key AS role_key,
@@ -95,15 +93,20 @@ export class Auth {
     return s && verifyCode(code, s.code_hash) ? s.kind : undefined;
   }
 
-  /** Phone sign-in: a separate 6–8 digit phone PIN (never a till code), always a normal session. */
-  loginPhone(pin: string): Session {
+  /**
+   * Phone sign-in: the person picks their name, then types their own phone PIN (never a till code).
+   * The PIN is only compared with that person's, so trying numbers reveals nothing about anyone else;
+   * the same work is done whether or not the person exists, and people without phone access fail
+   * exactly like a wrong PIN, before any sign-in is recorded.
+   */
+  loginPhone(userId: number, pin: string): Session {
     this.checkLock();
-    if (!/^\d{6,8}$/.test(pin)) this.fail('login');
-    const u = this.db.get<UserAuthRow & { phone_pin_hash: string }>(
-      `${SELECT_AUTH.replace('u.code_hash', 'u.phone_pin_hash AS code_hash')} WHERE u.phone_pin_lookup = ? AND u.is_active = 1`,
-      phoneLookup(this.db, pin),
-    );
-    if (!u || !verifyCode(pin, u.code_hash)) this.fail('login');
+    const u = Number.isSafeInteger(userId)
+      ? this.db.get<UserAuthRow & { phone_pin_hash: string | null }>(`${SELECT_AUTH.replace('u.code_hash', 'u.phone_pin_hash AS code_hash')} WHERE u.id = ? AND u.is_active = 1`, userId)
+      : undefined;
+    const ok = verifyCode(pin, u?.code_hash ?? DUMMY_HASH) && !!u?.code_hash && /^\d{6,8}$/.test(pin);
+    if (!u || !ok) this.fail('login');
+    if (roleLevel(this.db, { id: u.role_id, key: u.role_key, isAdmin: u.is_admin === 1 }, 'remote.view') !== 'allowed') this.fail('login');
     return this.startSession(u, 'normal');
   }
 
@@ -111,29 +114,38 @@ export class Auth {
     return !!this.db.get<{ x: number }>('SELECT 1 AS x FROM users WHERE id = ? AND phone_pin_hash IS NOT NULL', userId);
   }
 
-  /** Sets (or clears) the signed-in person's own phone PIN. It must not be their till code or anyone else's PIN. */
+  /**
+   * Sets (or clears) the signed-in person's own phone PIN. It may not be their own till code (the only
+   * code they know, so the check tells them nothing new). Any phone still signed in as them is signed out.
+   */
   setPhonePin(session: Session, pin: string | null): void {
-    if (pin === null) {
-      this.db.run('UPDATE users SET phone_pin_hash = NULL, phone_pin_lookup = NULL WHERE id = ?', session.userId);
-      audit(this.db, { userId: session.userId, device: this.device }, { action: 'remote.phone_pin', entity: 'user', entityId: session.userId, after: { pin: 'removed' } });
-      return;
+    if (pin !== null) {
+      if (!/^\d{6,8}$/.test(pin)) throw invalid('Use 6 to 8 digits.');
+      const me = this.db.get<{ code_hash: string }>('SELECT code_hash FROM users WHERE id = ?', session.userId)!;
+      if (verifyCode(pin, me.code_hash)) throw invalid('Use a different number from your till code.');
     }
-    if (!/^\d{6,8}$/.test(pin)) throw invalid('Use 6 to 8 digits.');
-    const me = this.db.get<{ code_hash: string }>('SELECT code_hash FROM users WHERE id = ?', session.userId)!;
-    if (verifyCode(pin, me.code_hash)) throw invalid('Use a different number from your till code.');
-    // Not anyone's till code either (a PIN that opens the till would defeat the point).
-    if (this.findUser(pin) || this.findSpecial(pin)) throw new AppError('code_taken', 'Choose another number.');
-    const lookup = phoneLookup(this.db, pin);
-    const taken = this.db.get<{ id: number }>('SELECT id FROM users WHERE phone_pin_lookup = ? AND id != ?', lookup, session.userId);
-    if (taken) throw new AppError('code_taken', 'Choose another number.');
-    this.db.run('UPDATE users SET phone_pin_hash = ?, phone_pin_lookup = ? WHERE id = ?', hashCode(pin), lookup, session.userId);
-    audit(this.db, { userId: session.userId, device: this.device }, { action: 'remote.phone_pin', entity: 'user', entityId: session.userId, after: { pin: 'set' } });
+    this.db.tx(() => {
+      this.db.run('UPDATE users SET phone_pin_hash = ? WHERE id = ?', pin === null ? null : hashCode(pin), session.userId);
+      this.db.run(`UPDATE sessions SET ended_at = ${NOW_SQL} WHERE user_id = ? AND device = 'remote' AND ended_at IS NULL`, session.userId);
+      audit(this.db, { userId: session.userId, device: this.device }, { action: 'remote.phone_pin', entity: 'user', entityId: session.userId, after: { pin: pin === null ? 'removed' : 'set' } });
+    });
   }
 
-  /** Whether a sign-in still stands: the person is active, in the same role, and a special code is still on. */
+  /** People who can sign in on a phone (for the name list there). */
+  phonePeople(): { id: number; name: string }[] {
+    return this.db
+      .all<UserAuthRow & { phone_pin_hash: string }>(`${SELECT_AUTH.replace('u.code_hash', 'u.phone_pin_hash AS code_hash')} WHERE u.is_active = 1 AND u.phone_pin_hash IS NOT NULL ORDER BY u.name`)
+      .filter((u) => roleLevel(this.db, { id: u.role_id, key: u.role_key, isAdmin: u.is_admin === 1 }, 'remote.view') === 'allowed')
+      .map((u) => ({ id: u.id, name: u.name }));
+  }
+
+  /** Whether a sign-in still stands: not ended elsewhere, the person active and in the same role, a special code still on. */
   stillValid(session: Session): boolean {
-    const u = this.db.get<{ is_active: number; role_id: number }>('SELECT is_active, role_id FROM users WHERE id = ?', session.userId);
-    if (!u || u.is_active !== 1 || u.role_id !== session.roleId) return false;
+    const row = this.db.get<{ ended_at: string | null; is_active: number; role_id: number }>(
+      'SELECT s.ended_at, u.is_active, u.role_id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?',
+      session.id,
+    );
+    if (!row || row.ended_at !== null || row.is_active !== 1 || row.role_id !== session.roleId) return false;
     if (session.mode !== 'normal') {
       return !!this.db.get('SELECT 1 AS x FROM special_codes WHERE kind = ? AND is_enabled = 1', session.mode);
     }

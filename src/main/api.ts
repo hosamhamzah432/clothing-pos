@@ -160,9 +160,13 @@ export class Api {
         // Phones sign in with a separate phone PIN, never a till code (see remote/server.ts).
         if (this.device !== 'remote') throw new AppError('denied', 'Phones only.');
         if (this.session) this.auth.logout(this.session);
-        this.session = this.auth.loginPhone(String(a.pin ?? ''));
+        this.session = this.auth.loginPhone(Number(a.userId), String(a.pin ?? ''));
         this.lastActivity = this.now();
         return this.status();
+      },
+      'phone.people': () => {
+        if (this.device !== 'remote') throw new AppError('denied', 'Phones only.');
+        return this.auth.phonePeople();
       },
       'auth.logout': () => {
         if (this.session) this.auth.logout(this.session);
@@ -681,7 +685,8 @@ export class Api {
       },
       'remote.myPin': () => {
         const s = this.requireSession();
-        return { allowed: s.mode === 'normal' && sessionLevel(db_, s, 'remote.view') === 'allowed', hasPin: this.auth.hasPhonePin(s.userId) };
+        // Under duress this looks exactly as usual; only saving is quietly refused, like other blocked actions.
+        return { allowed: s.mode !== 'privacy' && sessionLevel(db_, s, 'remote.view') === 'allowed', hasPin: this.auth.hasPhonePin(s.userId) };
       },
       'remote.setMyPin': (a) => {
         const s = this.requireSession();

@@ -126,3 +126,5 @@ h1, h2 { margin: 0; }
 .ph-list.ph-card { padding: 0.25rem 1.1rem; }
 
 .ph-pin-hint { margin: 0.5rem 0 0; max-width: 30ch; text-align: center; font-size: 0.8125rem; color: color-mix(in srgb, var(--rail-ink) 70%, transparent); }
+.ph-people { display: flex; flex-direction: column; gap: 0.6rem; width: min(320px, 100%); }
+.ph-people button { min-height: 56px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--rail-ink) 25%, transparent); background: color-mix(in srgb, var(--rail-ink) 8%, transparent); color: var(--rail-ink); font-size: 1.05rem; font-weight: 600; }

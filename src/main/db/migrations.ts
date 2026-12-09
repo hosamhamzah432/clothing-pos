@@ -451,8 +451,6 @@ export const MIGRATIONS: readonly string[] = [
   // 9 — a separate PIN for signing in on a phone (a till code is never typed on a phone)
   `
   ALTER TABLE users ADD COLUMN phone_pin_hash TEXT;
-  ALTER TABLE users ADD COLUMN phone_pin_lookup TEXT;
-  CREATE UNIQUE INDEX idx_users_phone_pin ON users(phone_pin_lookup) WHERE phone_pin_lookup IS NOT NULL;
   `,
 ];
 

@@ -150,20 +150,51 @@ function StoreName() {
   );
 }
 
+function storedPerson(): number | null {
+  try {
+    const v = Number(localStorage.getItem('hfpos.person'));
+    return Number.isSafeInteger(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 function SignIn({ onStatus }: { onStatus(s: AppStatus): void }) {
   const { t, language, setLanguage, num } = usePhone();
+  const [people, setPeople] = useState<{ id: number; name: string }[] | null>(null);
+  const [person, setPerson] = useState<number | null>(storedPerson());
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    call('phone.people', undefined).then(
+      (list) => {
+        setPeople(list);
+        // Remembered from last time, if still on the list; one person on the list is picked for them.
+        setPerson((p) => (list.some((x) => x.id === p) ? p : list.length === 1 ? list[0].id : null));
+      },
+      () => setPeople([]),
+    );
+  }, []);
+  const choose = (id: number | null) => {
+    setPerson(id);
+    setCode('');
+    setError(null);
+    try {
+      if (id) localStorage.setItem('hfpos.person', String(id));
+    } catch {
+      /* private mode */
+    }
+  };
   const submit = async (c = code) => {
-    if (c.length < 6 || busy) return;
+    if (c.length < 6 || busy || person === null) return;
     setBusy(true);
     setError(null);
     try {
-      onStatus(await call('auth.phoneLogin', { pin: c }));
+      onStatus(await call('auth.phoneLogin', { userId: person, pin: c }));
     } catch (e) {
       const code = e instanceof PhoneError ? e.shape.code : 'internal';
-      setError(code === 'invalid_code' ? t('ph.wrongPin') : code === 'locked' ? t('ph.locked') : t('ph.offlineText'));
+      setError(code === 'invalid_code' ? t('ph.wrongPin') : code === 'locked' ? t('ph.locked') : code === 'not_paired' ? t('ph.unpaired') : t('ph.offlineText'));
       setCode('');
     } finally {
       setBusy(false);
@@ -174,6 +205,7 @@ function SignIn({ onStatus }: { onStatus(s: AppStatus): void }) {
     if (k === 'ok') return void submit();
     setCode((c) => (c.length < 8 ? c + k : c));
   };
+  const name = people?.find((p) => p.id === person)?.name;
   return (
     <div className="ph-signin">
       <header className="ph-signin-top">
@@ -181,25 +213,41 @@ function SignIn({ onStatus }: { onStatus(s: AppStatus): void }) {
         <button type="button" className="ph-link" onClick={() => setLanguage(language === 'ar' ? 'en' : 'ar')}>{language === 'ar' ? 'English' : 'عربي'}</button>
       </header>
       <div className="ph-signin-body">
-        <h1>{t('ph.enterPin')}</h1>
-        <div className="ph-dots" aria-label={t('ph.enterPin')} aria-live="polite">
-          {Array.from({ length: Math.max(6, code.length) }, (_, i) => <span key={i} className={i < code.length ? 'on' : ''} />)}
-        </div>
-        <p className="ph-error" role="alert">{error ?? ''}</p>
-        <div className="ph-pad" dir="ltr">
-          {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'ok'].map((k) => (
-            <button
-              key={k}
-              type="button"
-              className={k === 'ok' ? 'ph-key ph-key-ok' : 'ph-key'}
-              disabled={busy || (k === 'ok' && code.length < 6)}
-              onClick={() => press(k)}
-              aria-label={k === 'del' ? t('ph.delete') : k === 'ok' ? t('ph.signIn') : k}
-            >
-              {k === 'del' ? '⌫' : k === 'ok' ? '→' : num(k)}
-            </button>
-          ))}
-        </div>
+        {people === null ? (
+          <span className="ph-spinner" aria-label="…" />
+        ) : people.length === 0 ? (
+          <p className="ph-pin-hint">{t('ph.noPeople')}</p>
+        ) : person === null || !name ? (
+          <>
+            <h1>{t('ph.whoAreYou')}</h1>
+            <div className="ph-people">
+              {people.map((p) => <button key={p.id} type="button" onClick={() => choose(p.id)}>{p.name}</button>)}
+            </div>
+          </>
+        ) : (
+          <>
+            <h1>{t('ph.pinFor', { name })}</h1>
+            <div className="ph-dots" aria-label={t('ph.enterPin')} aria-live="polite">
+              {Array.from({ length: Math.max(6, code.length) }, (_, i) => <span key={i} className={i < code.length ? 'on' : ''} />)}
+            </div>
+            <p className="ph-error" role="alert">{error ?? ''}</p>
+            <div className="ph-pad" dir="ltr">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9', 'del', '0', 'ok'].map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={k === 'ok' ? 'ph-key ph-key-ok' : 'ph-key'}
+                  disabled={busy || (k === 'ok' && code.length < 6)}
+                  onClick={() => press(k)}
+                  aria-label={k === 'del' ? t('ph.delete') : k === 'ok' ? t('ph.signIn') : k}
+                >
+                  {k === 'del' ? '⌫' : k === 'ok' ? '→' : num(k)}
+                </button>
+              ))}
+            </div>
+            {people.length > 1 && <button type="button" className="ph-link" onClick={() => choose(null)}>{t('ph.notYou', { name })}</button>}
+          </>
+        )}
         <p className="ph-pin-hint">{t('ph.pinHint')}</p>
       </div>
     </div>

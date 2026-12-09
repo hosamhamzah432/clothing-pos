@@ -142,7 +142,7 @@ function PhoneServer() {
     );
   }
   const address = st.addresses[0];
-  const errorText = st.error === 'port_in_use' ? t('rm.err.port_in_use', { port: String(st.port) }) : st.error === 'too_many_wrong' ? t('rm.err.too_many_wrong') : st.error ? t('rm.err.start_failed') : null;
+  const errorText = st.error === 'port_in_use' ? t('rm.err.port_in_use', { port: String(st.port) }) : st.error ? t('rm.err.start_failed') : null;
 
   return (
     <>
