@@ -448,6 +448,12 @@ export const MIGRATIONS: readonly string[] = [
     revoked_at TEXT
   );
   `,
+  // 9 — a separate PIN for signing in on a phone (a till code is never typed on a phone)
+  `
+  ALTER TABLE users ADD COLUMN phone_pin_hash TEXT;
+  ALTER TABLE users ADD COLUMN phone_pin_lookup TEXT;
+  CREATE UNIQUE INDEX idx_users_phone_pin ON users(phone_pin_lookup) WHERE phone_pin_lookup IS NOT NULL;
+  `,
 ];
 
 export function migrate(db: Db): { from: number; to: number } {

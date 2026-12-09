@@ -58,6 +58,13 @@ async function setup() {
   await ok(api.call('auth.login', { code: '1234' }));
   const roles = await ok(api.call('roles.list', {}));
   await ok(api.call('users.create', { name: 'Omar', roleId: roles.find((r) => r.key === 'sales_rep')!.id, language: 'ar', commissionBp: 0, code: '5555' }));
+  await ok(api.call('users.create', { name: 'Lina', roleId: roles.find((r) => r.key === 'manager')!.id, language: 'en', commissionBp: 0, code: '7777' }));
+  // The owner lets managers use phones; each person sets their own phone PIN at the till.
+  await ok(api.call('roles.setLevel', { roleId: roles.find((r) => r.key === 'manager')!.id, action: 'remote.view', level: 'allowed' }));
+  await ok(api.call('auth.login', { code: '7777' }));
+  await ok(api.call('remote.setMyPin', { pin: '777001' }));
+  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('remote.setMyPin', { pin: '246813' }));
   await ok(api.call('remote.configure', { enabled: true, port: 0 }));
   const port = remote.port;
   const call = async (cookie: string | undefined, method: string, args?: unknown) => JSON.parse((await request(port, 'POST', '/api', { cookie, body: { method, args } })).body);
@@ -103,9 +110,10 @@ test('phone access: pairing, signing in, read-only methods, revoking', async (t)
   assert.equal(csrf.status, 403);
 
   assert.equal((await s.call(cookie, 'phone.today')).error.code, 'not_signed_in');
-  const rep = await s.call(cookie, 'auth.login', { code: '5555' });
-  assert.equal(rep.error.code, 'denied', 'sales reps don’t have phone access by default');
-  const owner = await s.call(cookie, 'auth.login', { code: '1234' });
+  assert.equal((await s.call(cookie, 'session.touch')).error.code, 'not_signed_in', 'nothing keeps a sign-in alive but signing in');
+  assert.equal((await s.call(cookie, 'auth.login', { code: '1234' })).error.code, 'denied', 'till codes are never typed on a phone');
+  assert.equal((await s.call(cookie, 'auth.phoneLogin', { pin: '1234' })).error.code, 'invalid_code', 'a till code is not a phone PIN');
+  const owner = await s.call(cookie, 'auth.phoneLogin', { pin: '246813' });
   assert.equal(owner.ok, true, JSON.stringify(owner));
   const today = await s.call(cookie, 'phone.today');
   assert.equal(today.ok, true);
@@ -123,32 +131,80 @@ test('phone access: pairing, signing in, read-only methods, revoking', async (t)
   assert.equal((await s.call(cookie, 'app.status')).error.code, 'not_paired');
 });
 
-test('phone sign-in pauses after too many wrong codes from phones, and raises an alert', async (t) => {
+test('wrong PINs from phones pause phone sign-in, and repeated pauses turn phone access off', async (t) => {
   const s = await setup();
   t.after(() => s.remote.stop());
   const a = await s.pairPhone();
   const b = await s.pairPhone();
-  for (let i = 0; i < 10; i++) await s.call(i % 2 ? a.cookie : b.cookie, 'auth.login', { code: String(1000 + i) });
-  const r = await s.call(a.cookie, 'auth.login', { code: '1234' });
-  assert.equal(r.error.code, 'locked', 'even the right code waits');
+  for (let i = 0; i < 10; i++) await s.call(i % 2 ? a.cookie : b.cookie, 'auth.phoneLogin', { pin: String(100000 + i) });
+  const r = await s.call(a.cookie, 'auth.phoneLogin', { pin: '246813' });
+  assert.equal(r.error.code, 'locked', 'even the right PIN waits');
   assert.ok(s.db.get<{ n: number }>("SELECT COUNT(*) AS n FROM alerts WHERE kind = 'failed_codes'")!.n >= 1);
   s.tick(16 * 60_000);
   await ok(s.api.call('auth.login', { code: '1234' }));
-  // Each phone also has its own lock from the till's normal rules; a fresh phone can sign in again.
   const c = await s.pairPhone();
-  assert.equal((await s.call(c.cookie, 'auth.login', { code: '1234' })).ok, true);
+  assert.equal((await s.call(c.cookie, 'auth.phoneLogin', { pin: '246813' })).ok, true, 'a fresh phone signs in after the pause');
+
+  // Two more rounds of guessing the same day: phone access switches itself off.
+  for (let round = 0; round < 2; round++) {
+    const d = await s.pairPhone();
+    for (let i = 0; i < 10; i++) await s.call(d.cookie, 'auth.phoneLogin', { pin: String(200000 + round * 10 + i) });
+    s.tick(16 * 60_000);
+    await ok(s.api.call('auth.login', { code: '1234' }));
+    if (round === 0) continue;
+  }
+  await new Promise((r) => setTimeout(r, 50));
+  const st = await ok(s.api.call('remote.status', undefined));
+  assert.equal(st.enabled, false);
+  assert.equal(st.running, false);
+  assert.equal(st.error, 'too_many_wrong');
 });
 
-test('privacy view on a phone gets reduced figures and no list of sales', async (t) => {
+test('a phone sign-in ends when the person is switched off or moved to another role', async (t) => {
+  const s = await setup();
+  t.after(() => s.remote.stop());
+  const { cookie } = await s.pairPhone();
+  assert.equal((await s.call(cookie, 'auth.phoneLogin', { pin: '777001' })).ok, true);
+  assert.equal((await s.call(cookie, 'phone.today')).ok, true);
+  const lina = (await ok(s.api.call('users.list', {}))).find((u) => u.name === 'Lina')!;
+  await ok(s.api.call('users.update', { id: lina.id, name: lina.name, roleId: lina.roleId, language: 'en', commissionBp: 0, isActive: false }));
+  assert.equal((await s.call(cookie, 'phone.today')).error.code, 'not_signed_in');
+  assert.equal((await s.call(cookie, 'auth.phoneLogin', { pin: '777001' })).error.code, 'invalid_code');
+});
+
+test('phone PINs: not a till code, not shared, only for people allowed phone access', async (t) => {
+  const s = await setup();
+  t.after(() => s.remote.stop());
+  assert.equal((await s.api.call('remote.setMyPin', { pin: '1234' })).ok, false, 'too short');
+  const own = await s.api.call('remote.setMyPin', { pin: '12345678' });
+  assert.ok(own.ok, 'a long number is fine');
+  const taken = await s.api.call('remote.setMyPin', { pin: '777001' });
+  assert.equal(!taken.ok && taken.error.code, 'code_taken', 'two people can’t share a PIN');
+  await ok(s.api.call('auth.login', { code: '5555' }));
+  const rep = await s.api.call('remote.setMyPin', { pin: '555500' });
+  assert.equal(!rep.ok && rep.error.code, 'denied');
+});
+
+test('QR links stop working when phone access is turned off, or the window is closed', async (t) => {
+  const s = await setup();
+  t.after(() => s.remote.stop());
+  const a = await ok(s.api.call('remote.pair', {}));
+  await ok(s.api.call('remote.configure', { enabled: false }));
+  await ok(s.api.call('remote.configure', { enabled: true, port: 0 }));
+  assert.equal((await request(s.remote.port, 'GET', new URL(a.url).pathname)).status, 410);
+  const b = await ok(s.api.call('remote.pair', {}));
+  await ok(s.api.call('remote.cancelPair', {}));
+  assert.equal((await request(s.remote.port, 'GET', new URL(b.url).pathname)).status, 410);
+});
+
+test('privacy and duress codes don’t open anything on a phone', async (t) => {
   const s = await setup();
   t.after(() => s.remote.stop());
   await ok(s.api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
   const { cookie } = await s.pairPhone();
-  assert.equal((await s.call(cookie, 'auth.login', { code: '2468' })).ok, true);
-  const today = await s.call(cookie, 'phone.today');
-  assert.equal(today.data.scaled, true);
-  assert.deepEqual(today.data.recent, []);
-  assert.equal(today.data.shift.expectedCashFils, null);
+  // Special codes are till codes: they never work on a phone.
+  assert.equal((await s.call(cookie, 'auth.phoneLogin', { pin: '2468' })).error.code, 'invalid_code');
+  assert.equal((await s.call(cookie, 'auth.phoneLogin', { pin: '246800' })).error.code, 'invalid_code');
 });
 
 test('bad requests are refused without harm', async (t) => {

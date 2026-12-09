@@ -28,7 +28,7 @@ const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] }[] = [
   { id: 'special', label: 'settings.specialCodes', actions: ['special_codes.manage'] },
   { id: 'security', label: 'settings.security', actions: ['settings.store'] },
   { id: 'backup', label: 'bk.title', actions: ['backup.run', 'backup.configure', 'backup.restore'] },
-  { id: 'phone', label: 'rm.title', actions: ['remote.configure'] },
+  { id: 'phone', label: 'rm.title', actions: ['remote.configure', 'remote.view'] },
   { id: 'activity', label: 'settings.activity', actions: ['audit.view'] },
 ];
 
@@ -82,7 +82,7 @@ export function Settings() {
               canRestore={levels['backup.restore'] !== undefined && levels['backup.restore'] !== 'denied'}
             />
           )}
-          {current.id === 'phone' && <PhoneTab />}
+          {current.id === 'phone' && <PhoneTab canConfigure={levels['remote.configure'] !== undefined && levels['remote.configure'] !== 'denied'} />}
           {current.id === 'activity' && <ActivityTab />}
         </div>
       </div>

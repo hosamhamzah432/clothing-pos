@@ -6,17 +6,101 @@ import { useApp } from '../../AppContext.tsx';
 import { Modal } from '../../components/Modal.tsx';
 import { Icon } from '../../components/Icon.tsx';
 
-export function PhoneTab() {
+export function PhoneTab({ canConfigure }: { canConfigure: boolean }) {
+  return (
+    <div className="stack">
+      <MyPin />
+      {canConfigure && <PhoneServer />}
+    </div>
+  );
+}
+
+/** Each person's own phone PIN: what they type on the phone (never their till code). */
+function MyPin() {
+  const { t, run, toast } = useApp();
+  const [me, setMe] = useState<{ allowed: boolean; hasPin: boolean } | null>(null);
+  const [pin, setPin] = useState('');
+  const [again, setAgain] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    run('remote.myPin', undefined).then(setMe, () => setMe(null));
+  }, [run]);
+  if (!me || !me.allowed) return null;
+  const digitsOnly = (v: string) => v.replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/\D/g, '').slice(0, 8);
+  const save = async (value: string | null) => {
+    if (value !== null && (value.length < 6 || value !== again)) return setError(value.length < 6 ? t('rm.pinShort') : t('rm.pinMismatch'));
+    setError(null);
+    try {
+      setMe(await run('remote.setMyPin', { pin: value }));
+      toast(value === null ? t('rm.pinRemoved') : t('rm.pinSaved'), 'success');
+      setEditing(false);
+      setPin('');
+      setAgain('');
+    } catch {
+      /* shown as a toast */
+    }
+  };
+  return (
+    <section className="panel">
+      <header className="panel-head panel-head-row">
+        <div>
+          <h2>{t('rm.myPin')}</h2>
+          <p className="muted">{t('rm.myPinHelp')}</p>
+        </div>
+        <span className={me.hasPin ? 'pill pill-ok' : 'pill'}>{me.hasPin ? t('rm.pinSet') : t('rm.pinNotSet')}</span>
+      </header>
+      {editing ? (
+        <form className="grid-2" onSubmit={(e) => { e.preventDefault(); void save(pin); }}>
+          <label className="field"><span className="field-label">{t('rm.pinNew')}</span><input className="input input-num" type="password" inputMode="numeric" dir="ltr" autoComplete="off" value={pin} onChange={(e) => setPin(digitsOnly(e.target.value))} autoFocus /></label>
+          <label className="field"><span className="field-label">{t('rm.pinAgain')}</span><input className="input input-num" type="password" inputMode="numeric" dir="ltr" autoComplete="off" value={again} onChange={(e) => setAgain(digitsOnly(e.target.value))} /></label>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <div className="form-actions">
+            <button type="button" className="btn" onClick={() => setEditing(false)}>{t('common.cancel')}</button>
+            <button type="submit" className="btn btn-primary">{t('common.save')}</button>
+          </div>
+        </form>
+      ) : (
+        <div className="form-actions">
+          {me.hasPin && <button type="button" className="btn btn-ghost" onClick={() => void save(null)}>{t('rm.pinRemove')}</button>}
+          <button type="button" className="btn" onClick={() => setEditing(true)}>{me.hasPin ? t('rm.pinChange') : t('rm.pinSetBtn')}</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function PhoneServer() {
   const { t, run, toast, language, status: app, num } = useApp();
   const digits = app.settings.region.digits;
   const [st, setSt] = useState<RemoteStatus | null>(null);
+  const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pairing, setPairing] = useState<PairingInfo | null>(null);
+  const [port, setPort] = useState('');
 
   const load = useCallback(() => {
-    run('remote.status', undefined).then(setSt, () => setSt(null));
+    setFailed(false);
+    run('remote.status', {}).then(
+      (s) => {
+        setSt(s);
+        setPort(String(s.port));
+      },
+      () => setFailed(true),
+    );
   }, [run]);
   useEffect(load, [load]);
+  const savePort = async () => {
+    setBusy(true);
+    try {
+      setSt(await run('remote.configure', { port: Number(port) }));
+      toast(t('common.saved'), 'success');
+    } catch {
+      /* shown as a toast */
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const when = (iso: string) => {
     const d = new Date(iso);
@@ -50,11 +134,18 @@ export function PhoneTab() {
     }
   };
 
-  if (!st) return <p className="muted">{t('common.loading')}</p>;
+  if (!st) {
+    return failed ? (
+      <section className="panel"><p className="muted">{t('rpt.couldNotLoad')}</p><div className="form-actions"><button type="button" className="btn" onClick={load}>{t('ph.tryAgain')}</button></div></section>
+    ) : (
+      <p className="muted">{t('common.loading')}</p>
+    );
+  }
   const address = st.addresses[0];
+  const errorText = st.error === 'port_in_use' ? t('rm.err.port_in_use', { port: String(st.port) }) : st.error === 'too_many_wrong' ? t('rm.err.too_many_wrong') : st.error ? t('rm.err.start_failed') : null;
 
   return (
-    <div className="stack">
+    <>
       <section className={`panel backup-health tone-${st.running ? 'ok' : 'warn'}`}>
         <div className="backup-health-main">
           <Icon name={st.running ? 'check' : 'alert'} size={28} />
@@ -68,7 +159,14 @@ export function PhoneTab() {
             <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void toggle(true)}>{t('rm.turnOn')}</button>
           )}
         </div>
-        {st.error && <p className="form-error" role="alert">{st.error}</p>}
+        {errorText && <p className="form-error" role="alert">{errorText}</p>}
+        {st.enabled && (
+          <form className="port-row" onSubmit={(e) => { e.preventDefault(); void savePort(); }}>
+            <label className="field-label" htmlFor="rm-port">{t('rm.port')}</label>
+            <input id="rm-port" className="input input-num" inputMode="numeric" dir="ltr" value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, '').slice(0, 5))} />
+            <button type="submit" className="btn btn-sm" disabled={busy || port === String(st.port)}>{t('common.save')}</button>
+          </form>
+        )}
         {st.running && (
           <>
             <dl className="figures backup-facts">
@@ -83,7 +181,7 @@ export function PhoneTab() {
                 </div>
               )}
             </dl>
-            <p className="field-hint">{t('rm.firewall')}</p>
+            <p className="field-hint">{t('rm.fingerprintHelp')} {t('rm.firewall')}</p>
           </>
         )}
       </section>
@@ -112,12 +210,23 @@ export function PhoneTab() {
               </tbody>
             </table>
           )}
-          <p className="field-hint">{t('rm.away')}</p>
+          <p className="field-hint">{t('rm.away')} {t('rm.guestWifi')}</p>
         </section>
       )}
 
-      {pairing && <PairDialog info={pairing} fingerprint={st.fingerprint} onClose={() => { setPairing(null); load(); }} />}
-    </div>
+      {pairing && (
+        <PairDialog
+          info={pairing}
+          fingerprint={st.fingerprint}
+          onClose={() => {
+            setPairing(null);
+            // An unused link must not outlive the window it was shown in.
+            void run('remote.cancelPair', {}).catch(() => undefined);
+            load();
+          }}
+        />
+      )}
+    </>
   );
 }
 

@@ -32,7 +32,8 @@ export interface RemoteStatus {
   /** Addresses on this network the phone can use. */
   addresses: string[];
   fingerprint: string | null;
-  error: string | null;
+  /** Why it isn't running: the port is taken, it failed to start, or it switched itself off after wrong PINs. */
+  error: 'port_in_use' | 'start_failed' | 'too_many_wrong' | null;
   devices: RemoteDevice[];
 }
 
@@ -46,7 +47,7 @@ export interface PairingInfo {
 /** Methods a phone may call; everything else is refused before it reaches the till's code. */
 export const PHONE_METHODS = [
   'app.status',
-  'auth.login',
+  'auth.phoneLogin',
   'auth.logout',
   'session.touch',
   'phone.today',

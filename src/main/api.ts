@@ -103,7 +103,7 @@ export interface Platform {
   remote?: RemoteControl;
 }
 
-export type RemoteControl = Pick<RemoteServer, 'status' | 'configure' | 'pair' | 'revoke'>;
+export type RemoteControl = Pick<RemoteServer, 'status' | 'configure' | 'pair' | 'revoke' | 'cancelPairing'>;
 
 const SETTINGS_ACTION: Record<SettingsKey, ActionKey> = {
   store: 'settings.store',
@@ -124,6 +124,7 @@ export class Api {
   private lastActivity = 0;
   readonly auth: Auth;
   readonly backups: BackupManager;
+  private readonly device: 'till' | 'remote';
   private readonly db: Db;
   private readonly platform: Platform;
   private readonly now: () => number;
@@ -133,7 +134,8 @@ export class Api {
     this.db = db;
     this.platform = platform;
     this.now = opts.now ?? Date.now;
-    this.auth = new Auth(db, { now: this.now, device: opts.device ?? 'till' });
+    this.device = opts.device ?? 'till';
+    this.auth = new Auth(db, { now: this.now, device: this.device });
     this.backups = new BackupManager(db, platform.backupHost, this.now);
 
     const db_ = db;
@@ -151,6 +153,14 @@ export class Api {
         if (isSetupNeeded(db_)) throw new AppError('conflict', 'Finish setting up the store first.');
         if (this.session) this.auth.logout(this.session);
         this.session = this.auth.login(String(a.code ?? ''));
+        this.lastActivity = this.now();
+        return this.status();
+      },
+      'auth.phoneLogin': (a) => {
+        // Phones sign in with a separate phone PIN, never a till code (see remote/server.ts).
+        if (this.device !== 'remote') throw new AppError('denied', 'Phones only.');
+        if (this.session) this.auth.logout(this.session);
+        this.session = this.auth.loginPhone(String(a.pin ?? ''));
         this.lastActivity = this.now();
         return this.status();
       },
@@ -660,9 +670,26 @@ export class Api {
         const actor = this.guard('backup.restore', a.approvalCode);
         return this.backups.restore(actor, a.source, a.password ?? null);
       },
-      'remote.status': () => {
-        this.guard('remote.configure', null);
+      'remote.status': (a) => {
+        this.guard('remote.configure', a?.approvalCode ?? null);
         return this.remote().status();
+      },
+      'remote.cancelPair': (a) => {
+        this.guard('remote.configure', a.approvalCode);
+        this.remote().cancelPairing();
+        return { ok: true as const };
+      },
+      'remote.myPin': () => {
+        const s = this.requireSession();
+        return { allowed: s.mode === 'normal' && sessionLevel(db_, s, 'remote.view') === 'allowed', hasPin: this.auth.hasPhonePin(s.userId) };
+      },
+      'remote.setMyPin': (a) => {
+        const s = this.requireSession();
+        if (this.device !== 'till' || s.mode !== 'normal' || sessionLevel(db_, s, 'remote.view') !== 'allowed') {
+          throw new AppError('denied', 'You don’t have access to this.', { action: 'remote.view' });
+        }
+        this.auth.setPhonePin(s, a.pin === null ? null : String(a.pin ?? ''));
+        return { allowed: true, hasPin: a.pin !== null };
       },
       'remote.configure': async (a) => {
         const actor = this.guard('remote.configure', a.approvalCode);
@@ -903,6 +930,11 @@ export class Api {
 
   private requireSession(): Session {
     this.expireIfIdle();
+    // Someone switched off, moved to another role, or a special code turned off: that sign-in ends now.
+    if (this.session && !this.auth.stillValid(this.session)) {
+      this.auth.logout(this.session);
+      this.session = null;
+    }
     if (!this.session) throw new AppError('not_signed_in', 'Enter your code to continue.');
     this.lastActivity = this.now();
     return this.session;
@@ -1066,7 +1098,11 @@ function tablesToSheets(title: string, period: string, tables: Table[]): Sheet[]
   });
 }
 
-/** Privacy view and duress both show reduced figures (and no cost or cash counts); only privacy is told so. */
+/**
+ * Privacy view shows reduced figures (and no cost or cash counts). Duress deliberately does NOT: every
+ * screen must look exactly as usual, or the person forcing the owner could tell (only exports, backups
+ * and staff/settings changes are quietly blocked, and the alarm is kept out of sight).
+ */
 function hidesFigures(s: { mode: string }): boolean {
-  return s.mode === 'privacy' || s.mode === 'duress';
+  return s.mode === 'privacy';
 }

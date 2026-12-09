@@ -38,7 +38,9 @@ const MAX_BODY = 64 * 1024;
 const REMOTE_FAILS = 10;
 const REMOTE_WINDOW_MS = 15 * 60_000;
 const REMOTE_LOCK_MS = 15 * 60_000;
-const OPEN_METHODS = new Set(['app.status', 'auth.login', 'auth.logout', 'session.touch']);
+const OPEN_METHODS = new Set(['app.status', 'auth.phoneLogin', 'auth.logout']);
+/** Phone sign-in turns itself off after this many pauses in a day, until the owner turns it on again. */
+const LOCKS_BEFORE_OFF = 3;
 const TYPES: Record<string, string> = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
@@ -79,12 +81,14 @@ export class RemoteServer {
   private readonly addresses: () => string[];
   private server: https.Server | null = null;
   private runningPort = 0;
-  private error: string | null = null;
+  private error: 'port_in_use' | 'start_failed' | null = null;
   private readonly pairings = new Map<string, number>();
   private readonly apis = new Map<number, PhoneApi>();
   private readonly seen = new Map<number, number>();
   private failures: number[] = [];
   private lockedUntil = 0;
+  /** Why phone access switched itself off, for the Settings screen. */
+  private offReason: 'too_many_wrong' | null = null;
 
   constructor(opts: { db: Db; staticDir: string; makeApi: () => PhoneApi; now?: () => number; addresses?: () => string[] }) {
     this.db = opts.db;
@@ -126,7 +130,7 @@ export class RemoteServer {
     server.headersTimeout = 10_000;
     await new Promise<void>((resolve) => {
       server.once('error', (err: NodeJS.ErrnoException) => {
-        this.error = err.code === 'EADDRINUSE' ? `Port ${c.port} is already in use by another program.` : err.message;
+        this.error = err.code === 'EADDRINUSE' ? 'port_in_use' : 'start_failed';
         this.server = null;
         resolve();
       });
@@ -143,13 +147,25 @@ export class RemoteServer {
     const s = this.server;
     this.server = null;
     this.runningPort = 0;
-    this.apis.clear();
+    // Outstanding QR links die with the server, and phones are signed out.
+    this.pairings.clear();
+    await this.signOutAll();
     if (s) {
       await new Promise<void>((r) => {
         s.close(() => r());
         s.closeAllConnections();
       });
     }
+  }
+
+  private async signOutAll(): Promise<void> {
+    for (const api of this.apis.values()) await api.call('auth.logout', undefined).catch(() => undefined);
+    this.apis.clear();
+  }
+
+  /** Cancels any QR link that hasn't been used yet (the pairing window was closed). */
+  cancelPairing(): void {
+    this.pairings.clear();
   }
 
   /** The port actually listened on (tests use port 0 to get a free one). */
@@ -166,7 +182,7 @@ export class RemoteServer {
       port: this.runningPort || c.port,
       addresses: this.addresses(),
       fingerprint: id?.fingerprint ?? null,
-      error: c.enabled ? this.error : null,
+      error: c.enabled ? this.error : this.offReason,
       devices: this.db
         .all<{ id: number; name: string; created_at: string; last_seen_at: string | null; last_user: string | null; revoked_at: string | null }>(
           `SELECT d.id, d.name, d.created_at, d.last_seen_at, u.name AS last_user, d.revoked_at
@@ -182,6 +198,8 @@ export class RemoteServer {
     if (!Number.isInteger(port) || ((port < 1024 || port > 65535) && port !== 0)) throw invalid('Choose a port between 1024 and 65535.');
     const next: Config = { enabled: input.enabled ?? c.enabled, port };
     setInternal(this.db, 'remote', next);
+    if (next.enabled) this.offReason = null;
+    this.pairings.clear();
     audit(this.db, actor, { action: 'remote.configure', entity: 'remote', before: c, after: next });
     await this.apply();
     return this.status();
@@ -205,7 +223,9 @@ export class RemoteServer {
     const row = this.db.get<{ id: number; name: string }>('SELECT id, name FROM remote_devices WHERE id = ? AND revoked_at IS NULL', id);
     if (!row) throw new AppError('not_found', 'That phone isn’t paired.');
     this.db.run("UPDATE remote_devices SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?", id);
+    const api = this.apis.get(id);
     this.apis.delete(id);
+    void api?.call('auth.logout', undefined);
     audit(this.db, actor, { action: 'remote.revoke', entity: 'remote_device', entityId: id, before: { name: row.name } });
     return this.status();
   }
@@ -302,22 +322,28 @@ export class RemoteServer {
     }
     const method = String(body?.method ?? '');
     if (!(PHONE_METHODS as readonly string[]).includes(method)) return fail(403, 'denied', 'Phones can’t do that.');
+    // Phones only look: approval codes (which are till codes) are never accepted from them.
+    const args = body.args && typeof body.args === 'object' ? { ...(body.args as Record<string, unknown>) } : body.args;
+    if (args && typeof args === 'object') delete (args as Record<string, unknown>).approvalCode;
 
     let api = this.apis.get(deviceId);
     if (!api) this.apis.set(deviceId, (api = this.makeApi()));
 
-    if (method === 'auth.login') {
-      if (this.lockedUntil > this.now()) return this.json(res, 200, { ok: false, error: { code: 'locked', message: 'Too many wrong codes from phones. Try again later.', retryAfterMs: this.lockedUntil - this.now() } });
-      const r = await api.call(method, body.args);
+    if (method === 'auth.phoneLogin') {
+      if (this.lockedUntil > this.now()) return this.json(res, 200, { ok: false, error: { code: 'locked', message: 'Too many wrong PINs from phones. Try again later.', retryAfterMs: this.lockedUntil - this.now() } });
+      const wrong = { ok: false, error: { code: 'invalid_code', message: 'That PIN isn’t right.' } };
+      const r = await api.call(method, args);
       if (!r.ok) {
         if (r.error.code === 'invalid_code' || r.error.code === 'locked') this.noteFailure();
-        return this.json(res, 200, r);
+        return this.json(res, 200, r.error.code === 'locked' ? r : wrong);
       }
-      // Signed in: only people allowed phone access stay signed in.
+      // Signed in: only people allowed phone access stay signed in. The answer is the same as a wrong
+      // PIN (and counts as one), so a phone can't be used to find out which numbers are real.
       const session = (r.data as { session: Session | null }).session;
       if (!session || sessionLevel(this.db, session, 'remote.view') !== 'allowed') {
         await api.call('auth.logout', undefined);
-        return this.json(res, 200, { ok: false, error: { code: 'denied', message: 'Phone access isn’t allowed for you.', action: 'remote.view' } });
+        this.noteFailure();
+        return this.json(res, 200, wrong);
       }
       this.touch(deviceId, session.userId, true);
       return this.json(res, 200, r);
@@ -330,7 +356,7 @@ export class RemoteServer {
       if (sessionLevel(this.db, session, 'remote.view') !== 'allowed') return fail(403, 'denied', 'Phone access isn’t allowed for you.');
       this.touch(deviceId, session.userId);
     }
-    this.json(res, 200, await api.call(method, body.args));
+    this.json(res, 200, await api.call(method, args));
   }
 
   private noteFailure() {
@@ -341,6 +367,17 @@ export class RemoteServer {
       this.lockedUntil = now + REMOTE_LOCK_MS;
       addAlert(this.db, 'failed_codes', { attempts: this.failures.length, device: 'remote' });
       this.failures = [];
+      // Kept in the database so a restart doesn't reset it: after repeated pauses in a day, phone
+      // access turns itself off until the owner turns it on again at the till.
+      const locks = (getInternal<number[]>(this.db, 'remote_locks') ?? []).filter((t) => now - t < 86_400_000);
+      locks.push(now);
+      setInternal(this.db, 'remote_locks', locks);
+      if (locks.length >= LOCKS_BEFORE_OFF) {
+        setInternal(this.db, 'remote', { ...this.config(), enabled: false });
+        setInternal(this.db, 'remote_locks', []);
+        this.offReason = 'too_many_wrong';
+        void this.stop();
+      }
     }
   }
 

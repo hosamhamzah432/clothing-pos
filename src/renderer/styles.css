@@ -682,3 +682,5 @@ kbd { font: inherit; font-size: 0.72rem; padding: 0 0.3rem; border: 1px solid cu
 .pair-qr { width: 220px; height: 220px; border-radius: var(--radius-sm); border: 1px solid var(--line); }
 .pair-steps { margin: 0; padding-inline-start: 1.2rem; display: flex; flex-direction: column; gap: 0.6rem; color: var(--ink-2); }
 .fingerprint { font-size: 0.75rem; }
+.port-row { display: flex; align-items: center; gap: 0.6rem; }
+.port-row .input { width: 7rem; }

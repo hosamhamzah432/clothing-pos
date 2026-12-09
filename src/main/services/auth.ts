@@ -2,9 +2,9 @@ import type { Db } from '../db/db.ts';
 import { NOW_SQL } from '../db/db.ts';
 import type { Language, Session, SessionMode } from '../../shared/types.ts';
 import type { ActionKey } from '../../shared/permissions.ts';
-import { codeLookup, isValidCode, verifyCode } from '../security/codes.ts';
+import { codeLookup, hashCode, isValidCode, verifyCode } from '../security/codes.ts';
 import { installSecret } from './settings.ts';
-import { AppError } from './errors.ts';
+import { AppError, invalid } from './errors.ts';
 import { addAlert, audit } from './audit.ts';
 import { roleLevel } from './roles.ts';
 
@@ -24,6 +24,11 @@ interface UserAuthRow {
   role_name_en: string;
   role_name_ar: string;
   is_admin: number;
+}
+
+/** Phone PINs get their own lookup space, so a PIN never matches a till code's lookup. */
+function phoneLookup(db: Db, pin: string): string {
+  return codeLookup(installSecret(db), `phone:${pin}`);
 }
 
 const SELECT_AUTH = `
@@ -90,6 +95,51 @@ export class Auth {
     return s && verifyCode(code, s.code_hash) ? s.kind : undefined;
   }
 
+  /** Phone sign-in: a separate 6–8 digit phone PIN (never a till code), always a normal session. */
+  loginPhone(pin: string): Session {
+    this.checkLock();
+    if (!/^\d{6,8}$/.test(pin)) this.fail('login');
+    const u = this.db.get<UserAuthRow & { phone_pin_hash: string }>(
+      `${SELECT_AUTH.replace('u.code_hash', 'u.phone_pin_hash AS code_hash')} WHERE u.phone_pin_lookup = ? AND u.is_active = 1`,
+      phoneLookup(this.db, pin),
+    );
+    if (!u || !verifyCode(pin, u.code_hash)) this.fail('login');
+    return this.startSession(u, 'normal');
+  }
+
+  hasPhonePin(userId: number): boolean {
+    return !!this.db.get<{ x: number }>('SELECT 1 AS x FROM users WHERE id = ? AND phone_pin_hash IS NOT NULL', userId);
+  }
+
+  /** Sets (or clears) the signed-in person's own phone PIN. It must not be their till code or anyone else's PIN. */
+  setPhonePin(session: Session, pin: string | null): void {
+    if (pin === null) {
+      this.db.run('UPDATE users SET phone_pin_hash = NULL, phone_pin_lookup = NULL WHERE id = ?', session.userId);
+      audit(this.db, { userId: session.userId, device: this.device }, { action: 'remote.phone_pin', entity: 'user', entityId: session.userId, after: { pin: 'removed' } });
+      return;
+    }
+    if (!/^\d{6,8}$/.test(pin)) throw invalid('Use 6 to 8 digits.');
+    const me = this.db.get<{ code_hash: string }>('SELECT code_hash FROM users WHERE id = ?', session.userId)!;
+    if (verifyCode(pin, me.code_hash)) throw invalid('Use a different number from your till code.');
+    // Not anyone's till code either (a PIN that opens the till would defeat the point).
+    if (this.findUser(pin) || this.findSpecial(pin)) throw new AppError('code_taken', 'Choose another number.');
+    const lookup = phoneLookup(this.db, pin);
+    const taken = this.db.get<{ id: number }>('SELECT id FROM users WHERE phone_pin_lookup = ? AND id != ?', lookup, session.userId);
+    if (taken) throw new AppError('code_taken', 'Choose another number.');
+    this.db.run('UPDATE users SET phone_pin_hash = ?, phone_pin_lookup = ? WHERE id = ?', hashCode(pin), lookup, session.userId);
+    audit(this.db, { userId: session.userId, device: this.device }, { action: 'remote.phone_pin', entity: 'user', entityId: session.userId, after: { pin: 'set' } });
+  }
+
+  /** Whether a sign-in still stands: the person is active, in the same role, and a special code is still on. */
+  stillValid(session: Session): boolean {
+    const u = this.db.get<{ is_active: number; role_id: number }>('SELECT is_active, role_id FROM users WHERE id = ?', session.userId);
+    if (!u || u.is_active !== 1 || u.role_id !== session.roleId) return false;
+    if (session.mode !== 'normal') {
+      return !!this.db.get('SELECT 1 AS x FROM special_codes WHERE kind = ? AND is_enabled = 1', session.mode);
+    }
+    return true;
+  }
+
   login(code: string): Session {
     this.checkLock();
     if (!isValidCode(code)) this.fail('login');
@@ -105,7 +155,10 @@ export class Auth {
       }
     }
     if (!user) this.fail('login');
+    return this.startSession(user, mode);
+  }
 
+  private startSession(user: UserAuthRow, mode: SessionMode): Session {
     return this.db.tx(() => {
       const { lastInsertRowid: sessionId } = this.db.run(
         'INSERT INTO sessions (user_id, mode, device) VALUES (?, ?, ?)',

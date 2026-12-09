@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReportAccessInfo } from '../../../shared/api.ts';
 import type { SalesReport, StockValueReport } from '../../../shared/reports.ts';
-import { formatDay, formatMonthName } from '../../../shared/reportDoc.ts';
+import { axisLabel, formatDay, formatMonthName } from '../../../shared/reportDoc.ts';
 import { localizeDigits } from '../../../shared/money.ts';
 import { useApp } from '../../AppContext.tsx';
 import type { MessageKey } from '../../i18n/i18n.ts';
@@ -87,11 +87,7 @@ function SalesView({ canExport, period }: { canExport: boolean; period: Period }
   const ctx = { language, digits } as const;
   const pct = (bp: number) => localizeDigits(`${(bp / 100).toFixed(1)}%`, digits);
   /** Axis labels in whole currency units, with decimals when the gridlines are closer than one unit. */
-  const compact = (fils: number, step: number) => {
-    const decimals = step >= 1000 ? 0 : step >= 100 ? 1 : step >= 10 ? 2 : 3;
-    const v = Math.abs(fils) < 0.5 ? 0 : fils / 1000;
-    return localizeDigits(v.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals }), digits);
-  };
+  const compact = (fils: number, step: number) => axisLabel(fils, step, digits);
 
   const bars: Bar[] = useMemo(() => {
     if (!report) return [];

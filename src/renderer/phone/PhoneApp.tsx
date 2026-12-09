@@ -4,8 +4,8 @@ import type { AppStatus, ApiErrorShape, ApiResult, Language } from '../../shared
 import type { PhoneToday } from '../../shared/phone.ts';
 import type { ChecksReport } from '../../shared/checks.ts';
 import type { StockRow } from '../../shared/inventory.ts';
-import { presetRange, type DateRange, type SalesReport } from '../../shared/reports.ts';
-import { flagText, formatDay, formatMonthName, formatRange } from '../../shared/reportDoc.ts';
+import { dayOf, presetRange, type DateRange, type SalesReport } from '../../shared/reports.ts';
+import { axisLabel, flagText, formatDay, formatMonthName, formatRange } from '../../shared/reportDoc.ts';
 import { formatMoney, localizeDigits } from '../../shared/money.ts';
 import { applyDocumentLanguage, translate, type MessageKey } from '../i18n/i18n.ts';
 import { applyTheme } from '../theme/themes.ts';
@@ -156,14 +156,14 @@ function SignIn({ onStatus }: { onStatus(s: AppStatus): void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (c = code) => {
-    if (c.length < 4 || busy) return;
+    if (c.length < 6 || busy) return;
     setBusy(true);
     setError(null);
     try {
-      onStatus(await call('auth.login', { code: c }));
+      onStatus(await call('auth.phoneLogin', { pin: c }));
     } catch (e) {
       const code = e instanceof PhoneError ? e.shape.code : 'internal';
-      setError(code === 'invalid_code' ? t('ph.wrongCode') : code === 'locked' ? t('ph.locked') : code === 'denied' ? t('ph.noAccess') : t('ph.offlineText'));
+      setError(code === 'invalid_code' ? t('ph.wrongPin') : code === 'locked' ? t('ph.locked') : t('ph.offlineText'));
       setCode('');
     } finally {
       setBusy(false);
@@ -181,9 +181,9 @@ function SignIn({ onStatus }: { onStatus(s: AppStatus): void }) {
         <button type="button" className="ph-link" onClick={() => setLanguage(language === 'ar' ? 'en' : 'ar')}>{language === 'ar' ? 'English' : 'عربي'}</button>
       </header>
       <div className="ph-signin-body">
-        <h1>{t('ph.enterCode')}</h1>
-        <div className="ph-dots" aria-label={t('ph.enterCode')} aria-live="polite">
-          {Array.from({ length: Math.max(4, code.length) }, (_, i) => <span key={i} className={i < code.length ? 'on' : ''} />)}
+        <h1>{t('ph.enterPin')}</h1>
+        <div className="ph-dots" aria-label={t('ph.enterPin')} aria-live="polite">
+          {Array.from({ length: Math.max(6, code.length) }, (_, i) => <span key={i} className={i < code.length ? 'on' : ''} />)}
         </div>
         <p className="ph-error" role="alert">{error ?? ''}</p>
         <div className="ph-pad" dir="ltr">
@@ -192,7 +192,7 @@ function SignIn({ onStatus }: { onStatus(s: AppStatus): void }) {
               key={k}
               type="button"
               className={k === 'ok' ? 'ph-key ph-key-ok' : 'ph-key'}
-              disabled={busy || (k === 'ok' && code.length < 4)}
+              disabled={busy || (k === 'ok' && code.length < 6)}
               onClick={() => press(k)}
               aria-label={k === 'del' ? t('ph.delete') : k === 'ok' ? t('ph.signIn') : k}
             >
@@ -200,6 +200,7 @@ function SignIn({ onStatus }: { onStatus(s: AppStatus): void }) {
             </button>
           ))}
         </div>
+        <p className="ph-pin-hint">{t('ph.pinHint')}</p>
       </div>
     </div>
   );
@@ -209,9 +210,40 @@ function SignIn({ onStatus }: { onStatus(s: AppStatus): void }) {
 
 type Tab = 'today' | 'reports' | 'checks' | 'stock';
 
+/** Signs the phone out after the till's idle time without a touch (automatic refreshes don't count). */
+function useIdleSignOut(minutes: number, signOut: () => void) {
+  useEffect(() => {
+    let last = Date.now();
+    const touch = () => (last = Date.now());
+    const check = () => {
+      if (Date.now() - last > minutes * 60_000) signOut();
+    };
+    window.addEventListener('pointerdown', touch);
+    window.addEventListener('keydown', touch);
+    document.addEventListener('visibilitychange', check);
+    const id = window.setInterval(check, 15_000);
+    return () => {
+      window.removeEventListener('pointerdown', touch);
+      window.removeEventListener('keydown', touch);
+      document.removeEventListener('visibilitychange', check);
+      window.clearInterval(id);
+    };
+  }, [minutes, signOut]);
+}
+
 function Main() {
   const { t, status, signOut, language, setLanguage, run } = usePhone();
   const [tab, setTab] = useState<Tab>('today');
+  const [menu, setMenu] = useState(false);
+  useIdleSignOut(Math.max(1, status.settings.security.idleLockMinutes || 5), signOut);
+  useEffect(() => {
+    if (!menu) return;
+    const close = (e: PointerEvent) => {
+      if (!(e.target as Element).closest?.('.ph-menu')) setMenu(false);
+    };
+    window.addEventListener('pointerdown', close);
+    return () => window.removeEventListener('pointerdown', close);
+  }, [menu]);
   const [access, setAccess] = useState<ReportAccessInfo | null>(null);
   useEffect(() => {
     run('report.access', undefined).then(setAccess, () => setAccess(null));
@@ -226,13 +258,15 @@ function Main() {
     <div className="ph-app">
       <header className="ph-top">
         <StoreName />
-        <details className="ph-menu">
-          <summary aria-label={t('ph.menu')}>{status.session!.userName}</summary>
-          <div className="ph-menu-pop">
-            <button type="button" onClick={() => setLanguage(language === 'ar' ? 'en' : 'ar')}>{language === 'ar' ? 'English' : 'عربي'}</button>
-            <button type="button" onClick={signOut}>{t('ph.signOut')}</button>
-          </div>
-        </details>
+        <div className="ph-menu">
+          <button type="button" className="ph-menu-btn" aria-expanded={menu} aria-label={t('ph.menu')} onClick={() => setMenu(!menu)}>{status.session!.userName}</button>
+          {menu && (
+            <div className="ph-menu-pop">
+              <button type="button" onClick={() => { setLanguage(language === 'ar' ? 'en' : 'ar'); setMenu(false); }}>{language === 'ar' ? 'English' : 'عربي'}</button>
+              <button type="button" onClick={() => { setMenu(false); signOut(); }}>{t('ph.signOut')}</button>
+            </div>
+          )}
+        </div>
       </header>
       <main className="ph-main">
         {tab === 'today' && <Today />}
@@ -269,12 +303,20 @@ function useLoad<T>(fn: () => Promise<T>, deps: unknown[], everyMs = 0) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   useEffect(() => {
-    const stop = reload();
+    let stop = reload();
     if (!everyMs) return stop;
-    const id = window.setInterval(() => document.visibilityState === 'visible' && reload(), everyMs);
+    const again = () => {
+      stop();
+      stop = reload();
+    };
+    const id = window.setInterval(() => document.visibilityState === 'visible' && again(), everyMs);
+    // Back from the lock screen or another app: fresh figures straight away.
+    const onVisible = () => document.visibilityState === 'visible' && again();
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       stop();
       window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
     };
   }, [reload, everyMs]);
   return { data, failed, busy, reload };
@@ -355,7 +397,18 @@ const PRESET_KEY: Record<(typeof PHONE_PRESETS)[number], MessageKey> = {
 function usePeriodChips(initial: (typeof PHONE_PRESETS)[number]) {
   const { status } = usePhone();
   const [preset, setPreset] = useState(initial);
-  const range: DateRange = useMemo(() => presetRange(preset, new Date(), status.settings.region.weekStart ?? 6), [preset, status]);
+  // "Today" moves on at midnight even if the page stayed open.
+  const [today, setToday] = useState(() => dayOf(new Date()));
+  useEffect(() => {
+    const check = () => setToday(dayOf(new Date()));
+    document.addEventListener('visibilitychange', check);
+    const id = window.setInterval(check, 60_000);
+    return () => {
+      document.removeEventListener('visibilitychange', check);
+      window.clearInterval(id);
+    };
+  }, []);
+  const range: DateRange = useMemo(() => presetRange(preset, new Date(), status.settings.region.weekStart ?? 6), [preset, status, today]);
   return { preset, setPreset, range };
 }
 
@@ -409,7 +462,7 @@ function Reports() {
           {bars.length > 1 && (
             <section className="ph-card">
               <h2>{r.granularity === 'day' ? t('rpt.byDay') : t('rpt.byMonth')}</h2>
-              <BarChart bars={bars} rtl={language === 'ar'} height={180} label={t('rpt.chartLabel')} maxTicks={7} formatAxis={(v) => localizeDigits(String(Math.round(v / 1000)), digits)} />
+              <BarChart bars={bars} rtl={language === 'ar'} height={180} label={t('rpt.chartLabel')} maxTicks={7} formatAxis={(v, step) => axisLabel(v, step, digits)} />
             </section>
           )}
           {r.byMethod.length > 0 && (
