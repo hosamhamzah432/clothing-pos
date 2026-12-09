@@ -423,6 +423,18 @@ export const MIGRATIONS: readonly string[] = [
     ('Taxes & fees', 'الضرائب والرسوم', 'receipt', 9),
     ('Other', 'أخرى', 'other', 10);
   `,
+  // 7 — checks: who looked at a flagged item and what they found
+  `
+  CREATE TABLE check_reviews (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    ref_id INTEGER NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    note TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT ${TS},
+    UNIQUE (kind, ref_id)
+  );
+  `,
 ];
 
 export function migrate(db: Db): { from: number; to: number } {

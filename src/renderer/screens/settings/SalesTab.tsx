@@ -19,6 +19,7 @@ export function SalesTab() {
   const [tax, setTax] = useState(String(s.taxRateBp / 100));
   const [methods, setMethods] = useState<PaymentMethod[]>(s.enabledMethods);
   const [negative, setNegative] = useState(s.allowNegativeStock);
+  const [tolerance, setTolerance] = useState<number | null>(s.cashToleranceFils ?? 1000);
   const [buttons, setButtons] = useState<QuickButton[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
 
@@ -37,6 +38,7 @@ export function SalesTab() {
           taxRateBp: Math.round(Number(tax.replace(',', '.')) * 100),
           enabledMethods: methods,
           allowNegativeStock: negative,
+          cashToleranceFils: tolerance ?? 0,
         },
       });
       setStatus({ ...status, settings });
@@ -62,6 +64,7 @@ export function SalesTab() {
           <Field label={t('set.returnDays')}><input className="input input-num" inputMode="numeric" value={returnDays} onChange={(e) => setReturnDays(e.target.value.replace(/\D/g, '').slice(0, 3))} /></Field>
           <Field label={t('set.maxDiscount')} hint={t('set.maxDiscountHelp')}><input className="input input-num" inputMode="decimal" value={maxDiscount} onChange={(e) => setMaxDiscount(e.target.value)} /></Field>
           <Field label={t('set.taxRate')} hint={t('set.taxHelp')}><input className="input input-num" inputMode="decimal" value={tax} onChange={(e) => setTax(e.target.value)} /></Field>
+          <Field label={t('set.cashTolerance')} hint={t('set.cashToleranceHelp')}><MoneyInput value={tolerance} onChange={setTolerance} className="input input-num" ariaLabel={t('set.cashTolerance')} /></Field>
         </div>
         <Field label={t('set.methods')}>
           <div className="check-row">

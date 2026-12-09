@@ -14,6 +14,8 @@ export interface SalesSettings {
   enabledMethods: PaymentMethod[];
   /** Sell items whose stock is 0 (the count may be wrong). */
   allowNegativeStock: boolean;
+  /** A shift's cash may be off by this much before the checks flag it. */
+  cashToleranceFils: number;
 }
 
 export const DEFAULT_SALES_SETTINGS: SalesSettings = {
@@ -22,6 +24,7 @@ export const DEFAULT_SALES_SETTINGS: SalesSettings = {
   taxRateBp: 0,
   enabledMethods: ['cash', 'card', 'cliq', 'wallet', 'credit'],
   allowNegativeStock: true,
+  cashToleranceFils: 1000,
 };
 
 /** pct: value in basis points (1000 = 10%). amount: value in fils. */

@@ -224,7 +224,7 @@ export function completeSale(db: Db, actor: Actor, input: SaleInput, settings: S
   });
 }
 
-function daysSince(iso: string, now: number): number {
+export function daysSince(iso: string, now: number): number {
   return Math.floor((now - Date.parse(iso)) / 86_400_000);
 }
 

@@ -1,5 +1,6 @@
 // Turns a report into a printable page (PDF) and into tables (Excel, CSV), in English or Arabic.
-import type { SalesReport, StockValueReport } from './reports.ts';
+import { dayOf, type SalesReport, type StockValueReport } from './reports.ts';
+import type { ChecksReport, Flag } from './checks.ts';
 import { formatMoney, localizeDigits, type CurrencyFormat, type Digits } from './money.ts';
 import type { Language } from './types.ts';
 
@@ -340,6 +341,128 @@ export function stockReportPage(rep: StockValueReport, ctx: DocContext, accent?:
       ],
       tables: stockTables(rep, ctx),
       notes: rep.negativeCount ? [t('rpt.negativeNote', { n: rep.negativeCount })] : [],
+      accent,
+    },
+    ctx,
+  );
+}
+
+// ---- checks ---------------------------------------------------------------
+
+/** Title and one-line description of a flagged item, in the document's language. */
+export function flagText(f: Flag, ctx: Pick<DocContext, 't' | 'language' | 'digits' | 'currency'>): { title: string; text: string } {
+  const { t } = ctx;
+  const d = f.detail;
+  const money = (fils: number) => formatMoney(Math.abs(fils), ctx.currency, { language: ctx.language, digits: ctx.digits });
+  const item = String((ctx.language === 'ar' ? d.itemAr || d.itemEn : d.itemEn || d.itemAr) ?? '');
+  const vars: Record<string, string | number> = {
+    receipt: f.receiptNo ?? '',
+    amount: f.amountFils === null ? '' : money(f.amountFils),
+    shift: d.shift ?? '',
+    days: d.days ?? '',
+    pct: d.pct ?? '',
+    copies: d.copies ?? '',
+    missing: d.missing ?? 0,
+    extra: d.extra ?? 0,
+    units: d.units ?? '',
+    attempts: d.attempts ?? '',
+    item: [item, d.size, d.color].filter(Boolean).join(' '),
+    reason: d.reason ? (['damaged', 'lost', 'adjust'].includes(String(d.reason)) && f.kind === 'write_off' ? t(`reason.${d.reason}`) : String(d.reason)) : '',
+  };
+  const text = f.kind === 'no_sale' && !d.reason ? '' : t(`chk.d.${f.kind}`, vars);
+  return { title: t(`chk.k.${f.kind}`), text };
+}
+
+export function checksTables(rep: ChecksReport, ctx: DocContext): Table[] {
+  const { t } = ctx;
+  const when = (iso: string) => formatDay(dayOf(new Date(iso)), ctx);
+  const s = rep.summary;
+  const tables: Table[] = [
+    {
+      title: t('rpt.summary'),
+      columns: [t('rpt.figure'), t('rpt.amount')],
+      numeric: [false, true],
+      rows: [
+        [t('chk.toReview'), { int: s.toReview }],
+        [t('chk.highOpen'), { int: s.high }],
+        [t('chk.shiftsClosed'), { int: s.shiftsClosed }],
+        [t('chk.shiftsOff'), { int: s.shiftsOff }],
+        [t('chk.cashDiff'), { money: s.cashDifferenceFils }],
+        [t('chk.stockLoss'), { money: s.stockLossFils }],
+      ],
+    },
+  ];
+  if (rep.flags.length) {
+    tables.push({
+      title: t('chk.flags'),
+      columns: [t('rpt.date'), t('chk.what'), t('chk.details'), t('chk.by'), t('chk.approvedBy'), t('rpt.amount'), t('chk.reviewed')],
+      numeric: [false, false, false, false, false, true, false],
+      rows: rep.flags.map((f) => {
+        const x = flagText(f, ctx);
+        return [when(f.at), x.title, x.text, f.userName ?? '', f.approverName ?? '', f.amountFils === null ? null : { money: f.amountFils }, f.review ? `${f.review.by}${f.review.note ? `: ${f.review.note}` : ''}` : ''];
+      }),
+      widths: [14, 24, 36, 14, 14, 14, 24],
+    });
+  }
+  if (rep.shifts.length) {
+    tables.push({
+      title: t('chk.cash'),
+      columns: [t('chk.closed'), t('chk.closedBy'), t('chk.expected'), t('chk.counted'), t('chk.difference')],
+      numeric: [false, false, true, true, true],
+      rows: rep.shifts.map((x) => [when(x.closedAt), x.closedBy, { money: x.expectedFils }, { money: x.countedFils }, { money: x.differenceFils }]),
+      total: [t('rpt.total'), '', null, null, { money: s.cashDifferenceFils }],
+      widths: [16, 16, 16, 16, 16],
+    });
+  }
+  if (rep.counts.length) {
+    tables.push({
+      title: t('chk.counts'),
+      columns: [t('chk.closed'), t('rpt.category'), t('chk.linesCounted'), t('chk.missing'), t('chk.extra'), t('chk.netValue')],
+      numeric: [false, false, true, true, true, true],
+      rows: rep.counts.map((c) => [when(c.closedAt), c.scope === 'full' ? t('chk.fullCount') : c.categoryName, { int: c.linesCounted }, { int: c.missingUnits }, { int: c.extraUnits }, { money: c.extraFils - c.missingFils }]),
+      widths: [16, 18, 12, 10, 10, 16],
+    });
+  }
+  const offs = rep.writeOffs.filter((w) => w.units !== 0);
+  if (offs.length || rep.notRestocked.units) {
+    tables.push({
+      title: t('chk.writeOffs'),
+      columns: [t('chk.reason'), t('rpt.units'), t('chk.valueAtCost')],
+      numeric: [false, true, true],
+      rows: [
+        ...offs.map((w) => [t(`reason.${w.reason}`), { int: w.units }, { money: w.valueFils }] as TableCell[]),
+        ...(rep.notRestocked.units ? [[t('chk.k.not_restocked'), { int: -rep.notRestocked.units }, { money: -rep.notRestocked.valueFils }] as TableCell[]] : []),
+      ],
+      widths: [24, 10, 16],
+    });
+  }
+  if (rep.staff.length) {
+    tables.push({
+      title: t('chk.staff'),
+      columns: [t('rpt.rep'), t('rpt.salesCount'), t('chk.voids'), t('rpt.refunds'), t('rpt.discounts'), t('chk.noSales'), t('chk.cashDiff')],
+      numeric: [false, true, true, true, true, true, true],
+      rows: rep.staff.map((x) => [x.name, { int: x.salesCount }, { int: x.voids }, { money: x.refundsFils }, { money: x.discountFils }, { int: x.noSales }, { money: x.cashDifferenceFils }]),
+      widths: [18, 10, 10, 14, 14, 12, 14],
+    });
+  }
+  return tables;
+}
+
+export function checksReportPage(rep: ChecksReport, ctx: DocContext, accent?: string): string {
+  const { t } = ctx;
+  const s = rep.summary;
+  return reportPageHtml(
+    {
+      title: t('chk.title'),
+      period: formatRange(rep.range, ctx),
+      headline: [
+        { label: t('chk.toReview'), value: cellText({ int: s.toReview }, ctx) },
+        { label: t('chk.cashDiff'), value: cellText({ money: s.cashDifferenceFils }, ctx) },
+        { label: t('chk.shiftsOff'), value: `${cellText({ int: s.shiftsOff }, ctx)} / ${cellText({ int: s.shiftsClosed }, ctx)}` },
+        { label: t('chk.stockLoss'), value: cellText({ money: s.stockLossFils }, ctx) },
+      ],
+      tables: checksTables(rep, ctx),
+      notes: [t('chk.toleranceNote', { amount: cellText({ money: rep.toleranceFils }, ctx) })],
       accent,
     },
     ctx,

@@ -52,10 +52,13 @@ import { scopeKey } from '../shared/sales.ts';
 import { buildReceiptHtml, type PrintSettings, type ReceiptDoc } from '../shared/receipt.ts';
 import { applyImport, exportItemsCsv, importChanges, previewImport } from './services/importExport.ts';
 import { checkRange, salesReport, scaleForPrivacy, stockValueReport } from './services/reports.ts';
+import { checksReport, reviewFlag } from './services/checks.ts';
 import { deleteExpense, listExpenseCategories, listExpenses, saveExpense, saveExpenseCategory } from './services/expenses.ts';
 import { buildXlsx, toCsv, type Cell, type Sheet } from './export/xlsx.ts';
 import {
   cellValue,
+  checksReportPage,
+  checksTables,
   formatRange,
   salesReportPage,
   salesTables,
@@ -585,9 +588,19 @@ export class Api {
           byRep: sessionLevel(db_, s, 'report.view_by_rep'),
           stock: sessionLevel(db_, s, 'report.view_inventory_value'),
           export: sessionLevel(db_, s, 'report.export'),
+          checks: sessionLevel(db_, s, 'report.view_discrepancies'),
         };
       },
       'report.sales': (a) => this.buildSalesReport(a.range, a.approvalCode),
+      'checks.report': (a) => this.buildChecksReport(a.range, a.approvalCode),
+      'checks.review': (a) => {
+        const s = this.requireSession();
+        const actor = this.guard('report.view_discrepancies', a.approvalCode);
+        // Under duress the alarm must stay where it is: it can't be marked as seen from that session.
+        if (s.mode === 'duress' && (a.kind === 'duress' || a.kind === 'failed_codes')) throw invalid('Unknown item.');
+        reviewFlag(db_, actor, String(a.kind), Number(a.refId), String(a.note ?? ''));
+        return { ok: true as const };
+      },
       'report.stock': (a) => this.buildStockReport(a.approvalCode),
       'report.export': async (a) => {
         const actor = this.guard('report.export', a.approvalCode);
@@ -598,7 +611,14 @@ export class Api {
         const theme = findTheme(settings.appearance.themeId);
         const accent = settings.appearance.accent ?? (theme.dark ? '#23408E' : theme.tokens['--accent'] ?? '#23408E');
         let title: string, period: string, tables: Table[], html: string, base: string;
-        if (a.kind === 'stock') {
+        if (a.kind === 'checks') {
+          const rep = this.buildChecksReport(a.range, a.approvalCode);
+          title = ctx.t('chk.title');
+          period = formatRange(rep.range, ctx);
+          tables = checksTables(rep, ctx);
+          html = checksReportPage(rep, ctx, accent);
+          base = rep.range.from === rep.range.to ? `checks-${rep.range.from}` : `checks-${rep.range.from}-to-${rep.range.to}`;
+        } else if (a.kind === 'stock') {
           const rep = this.buildStockReport(a.approvalCode);
           title = ctx.t('rpt.stockValue');
           period = ctx.printedAt;
@@ -672,6 +692,18 @@ export class Api {
     };
     const report = salesReport(this.db, r, access, getSettings(this.db).sales.taxRateBp);
     return s.mode === 'privacy' ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+  }
+
+  private buildChecksReport(range: unknown, approvalCode?: string | null) {
+    const s = this.requireSession();
+    this.guard('report.view_discrepancies', approvalCode);
+    const settings = getSettings(this.db).sales;
+    return checksReport(this.db, range as never, {
+      returnDays: settings.returnDays,
+      maxDiscountPct: settings.maxDiscountPct,
+      toleranceFils: settings.cashToleranceFils,
+      hideAlarms: s.mode === 'duress',
+    });
   }
 
   private buildStockReport(approvalCode?: string | null) {

@@ -1,44 +1,39 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ReportAccessInfo } from '../../../shared/api.ts';
-import {
-  PERIOD_PRESETS,
-  dayOf,
-  isDay,
-  presetRange,
-  shiftRange,
-  type DateRange,
-  type PeriodPreset,
-  type SalesReport,
-  type StockValueReport,
-} from '../../../shared/reports.ts';
-import { formatDay, formatMonthName, formatRange } from '../../../shared/reportDoc.ts';
+import type { SalesReport, StockValueReport } from '../../../shared/reports.ts';
+import { formatDay, formatMonthName } from '../../../shared/reportDoc.ts';
 import { localizeDigits } from '../../../shared/money.ts';
 import { useApp } from '../../AppContext.tsx';
 import type { MessageKey } from '../../i18n/i18n.ts';
 import { BarChart, type Bar } from './BarChart.tsx';
+import { PeriodBar, usePeriod, type Period } from './Period.tsx';
+import { ChecksView } from './ChecksView.tsx';
+import { ExportButtons, useExport } from './Export.tsx';
 import { ClothingGlyph } from '../../components/ClothingGlyph.tsx';
 import { Icon } from '../../components/Icon.tsx';
 
-type Tab = 'sales' | 'stock';
+type Tab = 'sales' | 'checks' | 'stock';
 
 export function Reports() {
   const { t, run } = useApp();
   const [access, setAccess] = useState<ReportAccessInfo | null>(null);
   const [tab, setTab] = useState<Tab>('sales');
+  const period = usePeriod('today');
 
   useEffect(() => {
     run('report.access', undefined).then(
       (a) => {
         setAccess(a);
-        if (a.sales === 'denied' && a.stock !== 'denied') setTab('stock');
+        if (a.sales === 'denied') setTab(a.checks !== 'denied' ? 'checks' : 'stock');
       },
-      () => setAccess({ sales: 'denied', profit: 'denied', byRep: 'denied', stock: 'denied', export: 'denied' }),
+      () => setAccess({ sales: 'denied', profit: 'denied', byRep: 'denied', stock: 'denied', export: 'denied', checks: 'denied' }),
     );
   }, [run]);
 
   if (!access) return <section className="page"><p className="muted">{t('common.loading')}</p></section>;
   const tabs: { id: Tab; label: MessageKey }[] = [];
   if (access.sales !== 'denied') tabs.push({ id: 'sales', label: 'rpt.tabSales' });
+  if (access.checks !== 'denied') tabs.push({ id: 'checks', label: 'chk.tab' });
   if (access.stock !== 'denied') tabs.push({ id: 'stock', label: 'rpt.stockValue' });
 
   return (
@@ -56,61 +51,17 @@ export function Reports() {
         )}
       </header>
       {tabs.length === 0 && <p className="muted empty">{t('rpt.noAccess')}</p>}
-      {tab === 'sales' && access.sales !== 'denied' && <SalesView canExport={access.export !== 'denied'} />}
+      {tab === 'sales' && access.sales !== 'denied' && <SalesView canExport={access.export !== 'denied'} period={period} />}
+      {tab === 'checks' && access.checks !== 'denied' && <ChecksView canExport={access.export !== 'denied'} period={period} />}
       {tab === 'stock' && access.stock !== 'denied' && <StockView canExport={access.export !== 'denied'} />}
     </section>
   );
 }
 
-function ExportButtons({ onExport, busy }: { onExport(format: 'pdf' | 'xlsx' | 'csv'): void; busy: boolean }) {
-  const { t } = useApp();
-  return (
-    <div className="export-btns" role="group" aria-label={t('rpt.download')}>
-      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => onExport('pdf')}>{t('rpt.pdf')}</button>
-      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => onExport('xlsx')}>{t('rpt.excel')}</button>
-      <button type="button" className="btn btn-sm" disabled={busy} onClick={() => onExport('csv')}>{t('rpt.csv')}</button>
-    </div>
-  );
-}
-
-function useExport(kind: 'sales' | 'stock', range?: DateRange) {
-  const { t, run, toast, language } = useApp();
-  const [busy, setBusy] = useState(false);
-  const go = useCallback(
-    async (format: 'pdf' | 'xlsx' | 'csv') => {
-      setBusy(true);
-      try {
-        const r = await run('report.export', { kind, format, range, language });
-        if (r.path) toast(t('rpt.savedTo', { path: r.path }), 'success');
-      } catch {
-        /* shown as a toast */
-      } finally {
-        setBusy(false);
-      }
-    },
-    [run, kind, range, language, toast, t],
-  );
-  return { go, busy };
-}
-
-const PRESET_KEY: Record<Exclude<PeriodPreset, 'custom'>, MessageKey> = {
-  today: 'rpt.p.today',
-  yesterday: 'rpt.p.yesterday',
-  this_week: 'rpt.p.thisWeek',
-  last_week: 'rpt.p.lastWeek',
-  this_month: 'rpt.p.thisMonth',
-  last_month: 'rpt.p.lastMonth',
-  this_quarter: 'rpt.p.thisQuarter',
-  last_quarter: 'rpt.p.lastQuarter',
-  this_year: 'rpt.p.thisYear',
-};
-
-function SalesView({ canExport }: { canExport: boolean }) {
+function SalesView({ canExport, period }: { canExport: boolean; period: Period }) {
   const { t, run, status, language, moneyExact, num } = useApp();
-  const weekStart = status.settings.region.weekStart ?? 6;
   const digits = status.settings.region.digits;
-  const [preset, setPreset] = useState<PeriodPreset>('today');
-  const [range, setRange] = useState<DateRange>(() => presetRange('today', new Date(), weekStart));
+  const { preset, range } = period;
   const [report, setReport] = useState<SalesReport | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -129,20 +80,6 @@ function SalesView({ canExport }: { canExport: boolean }) {
       live = false;
     };
   }, [run, range]);
-
-  const choose = (p: Exclude<PeriodPreset, 'custom'>) => {
-    setPreset(p);
-    setRange(presetRange(p, new Date(), weekStart));
-  };
-  // Date fields report every keystroke while a year is typed (0002, 0020, 0202…): ignore those.
-  const usable = (v: string) => isDay(v) && v >= '2000-01-01';
-  const setFrom = (v: string) => usable(v) && (setPreset('custom'), setRange((r) => ({ from: v, to: v > r.to ? v : r.to })));
-  const setTo = (v: string) => usable(v) && (setPreset('custom'), setRange((r) => ({ from: v < r.from ? v : r.from, to: v })));
-  const step = (dir: -1 | 1) => {
-    setPreset('custom');
-    setRange((r) => shiftRange(r, dir));
-  };
-  const today = dayOf(new Date());
 
   const s = report?.summary;
   const profit = s?.grossProfitFils !== null && s?.grossProfitFils !== undefined;
@@ -192,29 +129,9 @@ function SalesView({ canExport }: { canExport: boolean }) {
 
   return (
     <div className="report-page">
-      <div className="report-bar">
-        <div className="chips period-chips" role="group" aria-label={t('rpt.period')}>
-          {PERIOD_PRESETS.map((p) => (
-            <button key={p} type="button" className={preset === p ? 'chip on' : 'chip'} aria-pressed={preset === p} onClick={() => choose(p)}>
-              {t(PRESET_KEY[p])}
-            </button>
-          ))}
-        </div>
-        <div className="range-row">
-          <button type="button" className="icon-btn" onClick={() => step(-1)} aria-label={t('rpt.earlier')}>
-            <Icon name={rtl ? 'chevronRight' : 'chevronLeft'} size={20} />
-          </button>
-          <input className="input input-sm" type="date" value={range.from} max={today} onChange={(e) => setFrom(e.target.value)} aria-label={t('rpt.from')} />
-          <span className="muted">–</span>
-          <input className="input input-sm" type="date" value={range.to} onChange={(e) => setTo(e.target.value)} aria-label={t('rpt.to')} />
-          <button type="button" className="icon-btn" onClick={() => step(1)} aria-label={t('rpt.later')} disabled={range.to >= today}>
-            <Icon name={rtl ? 'chevronLeft' : 'chevronRight'} size={20} />
-          </button>
-          <strong className="range-label">{formatRange(range, ctx)}</strong>
-          <span className="toolbar-spacer" />
-          {canExport && <ExportButtons onExport={(f) => void exporter.go(f)} busy={exporter.busy || loading || failed || !report} />}
-        </div>
-      </div>
+      <PeriodBar period={period}>
+        {canExport && <ExportButtons onExport={(f) => void exporter.go(f)} busy={exporter.busy || loading || failed || !report} />}
+      </PeriodBar>
 
       {failed && <p className="muted empty">{t('rpt.couldNotLoad')}</p>}
       {report && s && (
