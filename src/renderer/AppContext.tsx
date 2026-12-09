@@ -19,6 +19,8 @@ interface AppContextValue {
   money(fils: number): string;
   /** Formats fils exactly as given: for figures the main process has already scaled (reports). */
   moneyExact(fils: number): string;
+  /** Like moneyExact, with + on amounts above zero (differences). */
+  moneySigned(fils: number): string;
   num(n: number | string): string;
   /** Calls the main process. Asks for an approval code when needed. Shows errors as toasts. */
   run<M extends ApiMethod>(method: M, args: ApiArgs<M>, opts?: { quiet?: boolean }): Promise<ApiReturn<M>>;
@@ -147,6 +149,7 @@ export function AppProvider({ initial, children }: { initial: AppStatus; childre
         return formatMoney(shown, status.settings.region.currency, { language, digits });
       },
       moneyExact: (fils) => formatMoney(fils, status.settings.region.currency, { language, digits }),
+      moneySigned: (fils) => formatMoney(fils, status.settings.region.currency, { language, digits, signed: true }),
       num: (n) => localizeDigits(String(n), digits),
       run,
       toast,

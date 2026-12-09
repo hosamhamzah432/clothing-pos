@@ -41,19 +41,26 @@ test('checks find cash differences, cancelled sales, discounts, price cuts, repr
   await ok(api.call('sale.complete', { sale: sale([line(m, 1, 16000, { kind: 'pct', value: 5000 })], [{ method: 'card', amountFils: 8000 }]), tokens: [] }));
   await ok(api.call('sale.complete', { sale: sale([line(m, 1, 12000)], [{ method: 'card', amountFils: 12000 }]), tokens: [] }));
   const old = await ok(api.call('sale.complete', { sale: sale([line(m)], [{ method: 'card', amountFils: 16000 }]), tokens: [] }));
-  db.run('UPDATE sales SET created_at = ?, print_count = 3 WHERE id = ?', new Date(Date.now() - 10 * 86_400_000).toISOString(), old.id);
+  db.run('UPDATE sales SET created_at = ? WHERE id = ?', new Date(Date.now() - 10 * 86_400_000).toISOString(), old.id);
+  // Printed today for a sale ten days old (its first print was long ago): flagged today, as a reprint.
+  db.run('UPDATE sales SET print_count = 1 WHERE id = ?', old.id);
+  await ok(api.call('print.salePdf', { saleId: old.id }));
   await ok(api.call('refund.create', { saleId: old.id, items: [{ saleItemId: old.lines[0].id, qty: 1, restock: false }], method: 'card', reason: '', exchange: false }));
   await ok(api.call('shift.cash', { kind: 'no_sale', amountFils: 0, reason: 'change for a customer' }));
   // 36.000 expected in the drawer; 30.000 counted.
   await ok(api.call('shift.close', { countedCashFils: 30000, note: '' }));
 
   const r = await ok(api.call('checks.report', { range: range() }));
-  assert.deepEqual(kinds(r), ['cash_short', 'discount_over_limit', 'no_sale', 'not_restocked', 'price_cut', 'refund_late', 'void', 'void_after_print'].sort());
+  // The price typed 25% lower also counts toward the discount limit, as at the till.
+  assert.deepEqual(kinds(r), ['cash_short', 'discount_over_limit', 'discount_over_limit', 'no_sale', 'not_restocked', 'price_cut', 'refund_late', 'reprint', 'void', 'void_after_print'].sort());
+  const reprint = r.flags.find((f) => f.kind === 'reprint')!;
+  assert.equal(reprint.detail.days, 10);
+  assert.equal(reprint.detail.pdf, 1);
   const short = r.flags.find((f) => f.kind === 'cash_short')!;
   assert.equal(short.amountFils, -6000);
   assert.equal(short.severity, 'high');
   assert.equal(r.flags[0].severity, 'high', 'important things come first');
-  assert.equal(r.flags.find((f) => f.kind === 'discount_over_limit')!.detail.pct, 50);
+  assert.deepEqual(r.flags.filter((f) => f.kind === 'discount_over_limit').map((f) => f.detail.pct).sort(), [25, 50]);
   assert.equal(r.flags.find((f) => f.kind === 'price_cut')!.amountFils, -4000);
   assert.equal(r.flags.find((f) => f.kind === 'refund_late')!.detail.days, 10);
   assert.equal(r.flags.find((f) => f.kind === 'not_restocked')!.amountFils, -7000);
@@ -66,11 +73,6 @@ test('checks find cash differences, cancelled sales, discounts, price cuts, repr
   assert.equal(hosam.noSales, 1);
   assert.equal(hosam.cashDifferenceFils, -6000);
   void a;
-
-  // A sale whose receipt was printed more than once (the old one was moved out of today; check its own day).
-  const oldDay = dayOf(new Date(Date.now() - 10 * 86_400_000));
-  const back = await ok(api.call('checks.report', { range: { from: oldDay, to: oldDay } }));
-  assert.equal(back.flags.find((f) => f.kind === 'reprint')!.detail.copies, 2);
 });
 
 test('small cash differences within the allowed amount are not flagged', async () => {
@@ -112,8 +114,10 @@ test('alarms: wrong codes and the duress code are flagged, but never inside a du
   await ok(api2.call('auth.login', { code: '9111' }));
   const underDuress = await ok(api2.call('checks.report', { range: range() }));
   assert.ok(!underDuress.flags.some((f) => f.kind === 'duress' || f.kind === 'failed_codes'), 'nothing hints at the alarm');
-  const alarm = await api2.call('checks.review', { kind: 'duress', refId: 1, note: '' });
-  assert.equal(!alarm.ok && alarm.error.code, 'invalid_input');
+  for (const kind of ['duress', ['duress']]) {
+    const alarm = await api2.call('checks.review', { kind: kind as string, refId: 1, note: '', range: range() });
+    assert.ok(!alarm.ok, 'the alarm can’t be marked as seen from a duress session');
+  }
 
   await ok(api2.call('auth.login', { code: '1234' }));
   const owner = await ok(api2.call('checks.report', { range: range() }));
@@ -127,8 +131,10 @@ test('marking as checked, permissions and export', async () => {
   await ok(api.call('shift.close', { countedCashFils: 10000, note: '' }));
   let r = await ok(api.call('checks.report', { range: range() }));
   const f = r.flags[0];
-  await ok(api.call('checks.review', { kind: f.kind, refId: f.refId, note: 'Paid the supplier from the drawer' }));
-  const again = await api.call('checks.review', { kind: f.kind, refId: f.refId, note: '' });
+  const ahead = await api.call('checks.review', { kind: 'cash_short', refId: f.refId + 1, note: '', range: range() });
+  assert.equal(!ahead.ok && ahead.error.code, 'not_found', 'nothing can be marked before it happens');
+  await ok(api.call('checks.review', { kind: f.kind, refId: f.refId, note: 'Paid the supplier from the drawer', range: range() }));
+  const again = await api.call('checks.review', { kind: f.kind, refId: f.refId, note: '', range: range() });
   assert.equal(!again.ok && again.error.code, 'conflict');
   r = await ok(api.call('checks.report', { range: range() }));
   assert.equal(r.summary.toReview, 0);
@@ -140,9 +146,45 @@ test('marking as checked, permissions and export', async () => {
   assert.match(String(saved[0].data), /Cash short/);
   assert.match(String(saved[0].data), /Paid the supplier/);
 
+  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
+  await ok(api.call('auth.login', { code: '2468' }));
+  const priv = await api.call('checks.report', { range: range() });
+  assert.equal(!priv.ok && priv.error.code, 'denied', 'the privacy view can’t see real cash counts');
   await ok(api.call('auth.login', { code: '7777' }));
   assert.ok((await ok(api.call('checks.report', { range: range() }))).flags.length, 'managers see checks');
   await ok(api.call('auth.login', { code: '5555' }));
   const rep = await api.call('checks.report', { range: range() });
   assert.equal(!rep.ok && rep.error.code, 'denied', 'sales reps don’t');
+});
+
+test('discount checks follow the till’s rule, line by line', async () => {
+  const { api, m } = await store();
+  await ok(api.call('shift.open', { openingCashFils: 0 }));
+  // One line at 50% among four at full price: over the limit even though the sale overall is 10% off.
+  await ok(api.call('sale.complete', { sale: sale([line(m, 1, 16000, { kind: 'pct', value: 5000 }), line(m, 4)], [{ method: 'card', amountFils: 72000 }]), tokens: [] }));
+  // Exactly at the 20% limit: not flagged.
+  await ok(api.call('sale.complete', { sale: sale([line(m, 1, 16000, { kind: 'pct', value: 2000 })], [{ method: 'card', amountFils: 12800 }]), tokens: [] }));
+  const r = await ok(api.call('checks.report', { range: range() }));
+  const d = r.flags.filter((f) => f.kind === 'discount_over_limit');
+  assert.equal(d.length, 1);
+  assert.equal(d[0].detail.pct, 50);
+  assert.equal(d[0].amountFils, -8000);
+});
+
+test('a reviewed cancellation stays reviewed if its receipt is printed later; losses aren’t offset by gains', async () => {
+  const { api, db, m } = await store();
+  await ok(api.call('shift.open', { openingCashFils: 0 }));
+  const x = await ok(api.call('sale.complete', { sale: sale([line(m)], [{ method: 'card', amountFils: 16000 }]), tokens: [] }));
+  await ok(api.call('sale.void', { saleId: x.id }));
+  await ok(api.call('checks.review', { kind: 'void', refId: x.id, note: 'Customer changed mind', range: range() }));
+  db.run('UPDATE sales SET print_count = print_count + 1 WHERE id = ?', x.id);
+  const r = await ok(api.call('checks.report', { range: range() }));
+  const v = r.flags.find((f) => f.refId === x.id)!;
+  assert.equal(v.kind, 'void_after_print');
+  assert.ok(v.review, 'still reviewed');
+
+  await ok(api.call('inv.adjust', { variantId: m, reason: 'lost', qty: 1, note: '' }));
+  await ok(api.call('inv.adjust', { variantId: m, reason: 'adjust', newQty: 30, note: 'found a box' }));
+  const after = await ok(api.call('checks.report', { range: range() }));
+  assert.equal(after.summary.stockLossFils, 7000, 'the box found doesn’t cancel the piece lost');
 });

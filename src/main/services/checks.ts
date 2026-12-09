@@ -26,6 +26,7 @@ export function checksReport(db: Db, rawRange: DateRange, opts: ChecksOptions): 
       .map((r) => [`${r.kind}:${r.ref_id}`, { by: nameOf(r.user_id) ?? '?', at: r.created_at, note: r.note }]),
   );
   const flags: Flag[] = [];
+  const reviewOf = (kind: FlagKind, refId: number) => reviews.get(`${reviewKey(kind)}:${refId}`) ?? null;
   const flag = (kind: FlagKind, refId: number, at: string, f: Partial<Omit<Flag, 'kind' | 'refId' | 'at' | 'severity' | 'review'>> = {}) =>
     flags.push({
       kind,
@@ -37,7 +38,7 @@ export function checksReport(db: Db, rawRange: DateRange, opts: ChecksOptions): 
       amountFils: f.amountFils ?? null,
       receiptNo: f.receiptNo ?? null,
       detail: f.detail ?? {},
-      review: reviews.get(`${kind}:${refId}`) ?? null,
+      review: reviewOf(kind, refId),
     });
 
   // ---- cash: closed shifts
@@ -98,22 +99,53 @@ export function checksReport(db: Db, rawRange: DateRange, opts: ChecksOptions): 
     startIso,
     endIso,
   );
-  for (const s of sales) {
-    if (s.status !== 'completed') continue;
-    const pct = s.subtotal_fils > 0 ? (s.disc * 100) / s.subtotal_fils : 0;
-    if (s.disc > 0 && pct > opts.maxDiscountPct + 1e-9) {
-      flag('discount_over_limit', s.id, s.created_at, {
-        userName: nameOf(s.cashier_id),
-        approverName: nameOf(s.approver_id),
-        amountFils: -s.disc,
-        receiptNo: s.receipt_no,
-        detail: { pct: Math.round(pct * 10) / 10 },
-      });
-    }
-    if (s.print_count > 1) {
-      flag('reprint', s.id, s.created_at, { userName: nameOf(s.cashier_id), amountFils: s.total_fils, receiptNo: s.receipt_no, detail: { copies: s.print_count - 1 } });
-    }
+  // Over the discount limit, judged line by line exactly as the till does (discount, share of a cart
+  // discount and any price typed lower, against the label price; rounding up to the nearest fils allowed).
+  const lines = db.all<{ sale_id: number; list: number; total: number }>(
+    `SELECT i.sale_id, i.list_price_fils * i.qty AS list, i.line_total_fils AS total
+       FROM sale_items i JOIN sales s ON s.id = i.sale_id
+      WHERE s.status = 'completed' AND s.created_at >= ? AND s.created_at < ?`,
+    startIso,
+    endIso,
+  );
+  const worst = new Map<number, { pct: number; off: number }>();
+  for (const l of lines) {
+    const off = l.list - l.total;
+    if (l.list <= 0 || off <= Math.ceil((l.list * opts.maxDiscountPct) / 100)) continue;
+    const pct = (off * 100) / l.list;
+    const w = worst.get(l.sale_id) ?? { pct: 0, off: 0 };
+    worst.set(l.sale_id, { pct: Math.max(w.pct, pct), off: w.off + off });
   }
+  for (const s of sales) {
+    const w = worst.get(s.id);
+    if (!w) continue;
+    flag('discount_over_limit', s.id, s.created_at, {
+      userName: nameOf(s.cashier_id),
+      approverName: nameOf(s.approver_id),
+      amountFils: -w.off,
+      receiptNo: s.receipt_no,
+      detail: { pct: Math.floor(w.pct * 10) / 10 },
+    });
+  }
+  // Receipts printed again, at the time they were printed (each copy is logged).
+  const reprints = db.all<{ id: number; at: string; user_id: number | null; approver_id: number | null; receipt_no: number; total_fils: number; created_at: string; after_json: string | null }>(
+    `SELECT a.id, a.at, a.user_id, a.approver_id, s.receipt_no, s.total_fils, s.created_at, a.after_json
+       FROM audit_log a JOIN sales s ON s.id = CAST(a.entity_id AS INTEGER)
+      WHERE a.action_key = 'sale.reprint' AND a.at >= ? AND a.at < ?`,
+    startIso,
+    endIso,
+  );
+  for (const r of reprints) {
+    const days = Math.floor((Date.parse(r.at) - Date.parse(r.created_at)) / DAY);
+    flag('reprint', r.id, r.at, {
+      userName: nameOf(r.user_id),
+      approverName: nameOf(r.approver_id),
+      amountFils: r.total_fils,
+      receiptNo: r.receipt_no,
+      detail: { days, ...(r.after_json?.includes('"pdf":true') ? { pdf: 1 } : {}) },
+    });
+  }
+
   // Items sold below their price on the label (price typed in by hand, not a discount).
   const cuts = db.all<{ sale_id: number; receipt_no: number; created_at: string; cashier_id: number; approver_id: number | null; cut: number; name_en: string; name_ar: string }>(
     `SELECT s.id AS sale_id, s.receipt_no, s.created_at, s.cashier_id, s.approver_id,
@@ -204,13 +236,12 @@ export function checksReport(db: Db, rawRange: DateRange, opts: ChecksOptions): 
     return { countId: c.id, closedAt: c.closed_at, scope: c.scope, categoryName: c.cat_en ?? '', linesCounted: counted, missingUnits, missingFils, extraUnits, extraFils };
   });
   for (const c of counts) {
-    const net = c.extraFils - c.missingFils;
     if (c.missingUnits > 0) {
       const row = countRows.find((r) => r.id === c.countId)!;
       flag('count_loss', c.countId, c.closedAt, {
         userName: nameOf(row.closed_by),
         approverName: nameOf(row.approver_id),
-        amountFils: net,
+        amountFils: -c.missingFils,
         detail: { missing: c.missingUnits, extra: c.extraUnits },
       });
     }
@@ -236,7 +267,8 @@ export function checksReport(db: Db, rawRange: DateRange, opts: ChecksOptions): 
     });
   }
   // Everything that left the shelf without a sale, at cost: count differences, write-offs, returns kept back.
-  const stockLossFils = -moves.reduce((a, m) => a + m.qty_change * m.unit_cost_fils, 0) + notRestocked.valueFils;
+  // Gains found elsewhere don't hide losses: only what went missing is added up.
+  const stockLossFils = -moves.reduce((a, m) => a + Math.min(0, m.qty_change * m.unit_cost_fils), 0) + notRestocked.valueFils;
 
   // ---- alarms (never shown inside a duress session)
   if (!opts.hideAlarms) {
@@ -303,14 +335,23 @@ export function checksReport(db: Db, rawRange: DateRange, opts: ChecksOptions): 
   };
 }
 
-/** Marks a flagged item as looked at, with what was found. Once marked it stays marked (the log keeps who). */
-export function reviewFlag(db: Db, actor: Actor, kind: string, refId: number, note: string): void {
+/** Reviews are stored per record: a cancelled sale stays reviewed even if its receipt is printed afterwards. */
+function reviewKey(kind: FlagKind): string {
+  return kind === 'void_after_print' ? 'void' : kind;
+}
+
+/**
+ * Marks a flagged item as looked at, with what was found. Only an item flagged, and not yet checked, in the
+ * report the person is looking at can be marked, so nothing can be marked before it happens.
+ */
+export function reviewFlag(db: Db, actor: Actor, report: ChecksReport, kind: string, refId: number, note: string): void {
   if (!(FLAG_KINDS as string[]).includes(kind)) throw invalid('Unknown check.');
-  if (!Number.isSafeInteger(refId) || refId <= 0) throw invalid('Unknown item.');
+  const f = report.flags.find((x) => x.kind === kind && x.refId === refId);
+  if (!f) throw new AppError('not_found', 'That item isn’t flagged in this period.');
+  if (f.review) throw new AppError('conflict', 'This was already checked.');
   const clean = String(note ?? '').trim().slice(0, 300);
   db.tx(() => {
-    if (db.get('SELECT 1 AS x FROM check_reviews WHERE kind = ? AND ref_id = ?', kind, refId)) throw new AppError('conflict', 'This was already checked.');
-    db.run('INSERT INTO check_reviews (kind, ref_id, user_id, note) VALUES (?, ?, ?, ?)', kind, refId, actor.userId, clean);
+    db.run('INSERT INTO check_reviews (kind, ref_id, user_id, note) VALUES (?, ?, ?, ?)', reviewKey(f.kind), refId, actor.userId, clean);
     audit(db, actor, { action: 'checks.review', entity: kind, entityId: refId, after: { note: clean } });
   });
 }

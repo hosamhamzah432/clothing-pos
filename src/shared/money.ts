@@ -67,7 +67,7 @@ function groupThousands(digits: string): string {
 export function formatMoney(
   fils: number,
   format: CurrencyFormat = DEFAULT_CURRENCY,
-  opts: { language?: 'en' | 'ar'; digits?: Digits; withSymbol?: boolean } = {},
+  opts: { language?: 'en' | 'ar'; digits?: Digits; withSymbol?: boolean; /** Show + on amounts above zero. */ signed?: boolean } = {},
 ): string {
   assertFils(fils);
   const decimals = Math.min(3, Math.max(0, Math.trunc(format.decimals)));
@@ -82,10 +82,11 @@ export function formatMoney(
     number += '.' + String(minor).padStart(3, '0').slice(0, decimals);
   }
   if (negative) number = '-' + number;
+  else if (opts.signed && rounded > 0) number = '+' + number;
   number = localizeDigits(number, opts.digits ?? 'western');
   if (opts.withSymbol === false) return number;
   // In Arabic text a leading minus drifts to the far side of the number; a left-to-right mark keeps it in front.
-  if (negative && opts.language === 'ar') number = '\u200E' + number;
+  if ((negative || (opts.signed && rounded > 0)) && opts.language === 'ar') number = '\u200E' + number;
   const symbol = opts.language === 'ar' ? format.symbolAr : format.symbol;
   return format.symbolPosition === 'before' ? `${symbol} ${number}` : `${number} ${symbol}`;
 }

@@ -369,7 +369,8 @@ export function flagText(f: Flag, ctx: Pick<DocContext, 't' | 'language' | 'digi
     item: [item, d.size, d.color].filter(Boolean).join(' '),
     reason: d.reason ? (['damaged', 'lost', 'adjust'].includes(String(d.reason)) && f.kind === 'write_off' ? t(`reason.${d.reason}`) : String(d.reason)) : '',
   };
-  const text = f.kind === 'no_sale' && !d.reason ? '' : t(`chk.d.${f.kind}`, vars);
+  const key = f.kind === 'reprint' ? (d.pdf ? 'chk.d.reprintPdf' : 'chk.d.reprint') : `chk.d.${f.kind}`;
+  const text = f.kind === 'no_sale' && !d.reason ? '' : t(key, vars);
   return { title: t(`chk.k.${f.kind}`), text };
 }
 

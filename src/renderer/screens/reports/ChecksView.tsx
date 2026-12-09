@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ChecksReport, Flag, Severity } from '../../../shared/checks.ts';
-import { dayOf } from '../../../shared/reports.ts';
+import { dayOf, type DateRange } from '../../../shared/reports.ts';
 import { flagText, formatDay } from '../../../shared/reportDoc.ts';
 import { useApp } from '../../AppContext.tsx';
+import { ApiError } from '../../api.ts';
 import type { MessageKey } from '../../i18n/i18n.ts';
 import { Modal } from '../../components/Modal.tsx';
 import { Field } from '../../components/Field.tsx';
@@ -12,7 +13,7 @@ import { ExportButtons, useExport } from './Export.tsx';
 const SEVERITY_KEY: Record<Severity, MessageKey> = { high: 'chk.sev.high', medium: 'chk.sev.medium', low: 'chk.sev.low' };
 
 export function ChecksView({ canExport, period }: { canExport: boolean; period: Period }) {
-  const { t, run, status, language, moneyExact, num } = useApp();
+  const { t, run, status, language, moneyExact, moneySigned, num } = useApp();
   const { range } = period;
   const digits = status.settings.region.digits;
   const [rep, setRep] = useState<ChecksReport | null>(null);
@@ -20,9 +21,11 @@ export function ChecksView({ canExport, period }: { canExport: boolean; period: 
   const [failed, setFailed] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [reviewing, setReviewing] = useState<Flag | null>(null);
+  // Bumped after marking an item, so the reload goes through the same effect (and is cancelled the same way).
+  const [tick, setTick] = useState(0);
   const exporter = useExport('checks', range);
 
-  const load = useCallback(() => {
+  useEffect(() => {
     let live = true;
     setLoading(true);
     setFailed(false);
@@ -33,8 +36,7 @@ export function ChecksView({ canExport, period }: { canExport: boolean; period: 
     return () => {
       live = false;
     };
-  }, [run, range]);
-  useEffect(load, [load]);
+  }, [run, range, tick]);
 
   const ctx = { t: (k: string, v?: Record<string, string | number>) => t(k as MessageKey, v), language, digits, currency: status.settings.region.currency };
   const when = (iso: string) => {
@@ -42,7 +44,7 @@ export function ChecksView({ canExport, period }: { canExport: boolean; period: 
     const time = new Intl.DateTimeFormat(language === 'ar' ? 'ar-JO-u-nu-latn' : 'en-GB', { hour: '2-digit', minute: '2-digit' }).format(d);
     return `${formatDay(dayOf(d), { language, digits })}, ${num(time)}`;
   };
-  const signed = (fils: number) => (fils > 0 ? `+${moneyExact(fils)}` : moneyExact(fils));
+  const signed = moneySigned;
   const s = rep?.summary;
   const flags = rep ? (showAll ? rep.flags : rep.flags.filter((f) => !f.review)) : [];
 
@@ -85,7 +87,7 @@ export function ChecksView({ canExport, period }: { canExport: boolean; period: 
               </div>
             </header>
             {flags.length === 0 ? (
-              <p className="muted">{showAll ? t('chk.nothing') : t('chk.allChecked')}</p>
+              <p className="muted">{rep.flags.length === 0 ? t('chk.nothing') : t('chk.allChecked')}</p>
             ) : (
               <ul className="flag-list">
                 {flags.map((f) => {
@@ -206,11 +208,12 @@ export function ChecksView({ canExport, period }: { canExport: boolean; period: 
       {reviewing && (
         <ReviewDialog
           flag={reviewing}
+          range={range}
           title={flagText(reviewing, ctx).title}
           onClose={() => setReviewing(null)}
           onDone={() => {
             setReviewing(null);
-            load();
+            setTick((n) => n + 1);
           }}
         />
       )}
@@ -218,16 +221,21 @@ export function ChecksView({ canExport, period }: { canExport: boolean; period: 
   );
 }
 
-function ReviewDialog({ flag, title, onClose, onDone }: { flag: Flag; title: string; onClose(): void; onDone(): void }) {
+function ReviewDialog({ flag, range, title, onClose, onDone }: { flag: Flag; range: DateRange; title: string; onClose(): void; onDone(): void }) {
   const { t, run, toast } = useApp();
   const [note, setNote] = useState('');
+  const [busy, setBusy] = useState(false);
   const save = async () => {
+    if (busy) return;
+    setBusy(true);
     try {
-      await run('checks.review', { kind: flag.kind, refId: flag.refId, note });
+      await run('checks.review', { kind: flag.kind, refId: flag.refId, note, range });
       toast(t('chk.marked'), 'success');
       onDone();
-    } catch {
-      /* shown as a toast */
+    } catch (e) {
+      // Already marked (from another till): close and show the list as it is now.
+      if (e instanceof ApiError && (e.shape.code === 'conflict' || e.shape.code === 'not_found')) onDone();
+      else setBusy(false);
     }
   };
   return (
@@ -235,7 +243,7 @@ function ReviewDialog({ flag, title, onClose, onDone }: { flag: Flag; title: str
       title={t('chk.markChecked')}
       size="sm"
       onClose={onClose}
-      footer={<><button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button><button type="button" className="btn btn-primary" onClick={() => void save()}>{t('chk.markChecked')}</button></>}
+      footer={<><button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button><button type="button" className="btn btn-primary" disabled={busy} onClick={() => void save()}>{t('chk.markChecked')}</button></>}
     >
       <p className="strong">{title}</p>
       <Field label={`${t('chk.whatFound')} (${t('common.optional')})`} hint={t('chk.whatFoundHint')}>

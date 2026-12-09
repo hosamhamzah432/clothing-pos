@@ -38,7 +38,8 @@ export function SalesTab() {
           taxRateBp: Math.round(Number(tax.replace(',', '.')) * 100),
           enabledMethods: methods,
           allowNegativeStock: negative,
-          cashToleranceFils: tolerance ?? 0,
+          // An empty field keeps the amount already set.
+          cashToleranceFils: tolerance ?? s.cashToleranceFils ?? 1000,
         },
       });
       setStatus({ ...status, settings });
