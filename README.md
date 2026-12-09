@@ -44,7 +44,9 @@ Data is stored in `%APPDATA%/Clothing POS/data/` (`pos.db` plus `assets/`).
 - [x] Phase 5 — reports & expenses: sales reports for any period (today to a year, or custom dates)
   with profit, payment methods, staff, categories, best sellers and busy hours; stock value;
   PDF, Excel and CSV downloads; expenses by type, paid from the till or elsewhere
-- [ ] Phase 6 — discrepancy checks (stock counts moved into phase 2)
+- [x] Phase 6 — discrepancy checks: cash short/over by shift, cancelled sales, discounts over the
+  limit, prices lowered by hand, late returns, reprints, drawer opens, stock losses, wrong-code and
+  duress alarms; per-person summary; mark as checked; PDF/Excel/CSV (stock counts moved into phase 2)
 - [ ] Phase 7 — backups
 - [ ] Phase 8 — phone dashboard
 - [ ] Phase 9 — polish & installer

@@ -91,7 +91,7 @@ export function ChecksView({ canExport, period }: { canExport: boolean; period: 
                 {flags.map((f) => {
                   const x = flagText(f, ctx);
                   return (
-                    <li key={`${f.kind}:${f.refId}`} className={f.review ? 'flag is-reviewed' : `flag sev-${f.severity}`}>
+                    <li key={`${f.kind}:${f.refId}`} className={f.review ? 'flag is-reviewed' : 'flag'}>
                       <span className={`sev sev-${f.severity}`}>{t(SEVERITY_KEY[f.severity])}</span>
                       <div className="flag-main">
                         <strong>{x.title}</strong>
@@ -105,10 +105,11 @@ export function ChecksView({ canExport, period }: { canExport: boolean; period: 
                           <span className="flag-review">{t('chk.checkedBy', { name: f.review.by })}{f.review.note ? ` — ${f.review.note}` : ''}</span>
                         )}
                       </div>
-                      {f.amountFils !== null && <span className={f.amountFils < 0 ? 'flag-amount neg' : 'flag-amount'}>{signed(f.amountFils)}</span>}
+                      <span className={f.amountFils !== null && f.amountFils < 0 ? 'flag-amount neg' : 'flag-amount'}>{f.amountFils !== null ? signed(f.amountFils) : ''}</span>
                       {!f.review && (
                         <button type="button" className="btn btn-sm" onClick={() => setReviewing(f)}>{t('chk.markChecked')}</button>
                       )}
+                      {f.review && <span />}
                     </li>
                   );
                 })}
@@ -117,7 +118,7 @@ export function ChecksView({ canExport, period }: { canExport: boolean; period: 
           </div>
 
           <div className="report-grid">
-            <div className="panel panel-wide">
+            <div className="panel panel-wide span-all">
               <header className="panel-head">
                 <h2>{t('chk.cash')}</h2>
                 <p className="muted small">{t('chk.toleranceNote', { amount: moneyExact(rep.toleranceFils) })}</p>
@@ -142,7 +143,7 @@ export function ChecksView({ canExport, period }: { canExport: boolean; period: 
               )}
             </div>
 
-            <div className="panel panel-wide">
+            <div className="panel panel-wide span-all">
               <header className="panel-head"><h2>{t('chk.stock')}</h2></header>
               {rep.counts.length === 0 && rep.writeOffs.every((w) => w.units === 0) && rep.notRestocked.units === 0 ? (
                 <p className="muted">{t('chk.noStock')}</p>

@@ -221,7 +221,8 @@ select.input { padding-inline-end: 2rem; }
 .panel-head { display: flex; flex-direction: column; gap: 0.3rem; }
 .panel-head h2 { font-size: var(--step-1); }
 .panel-head-row { flex-direction: row; justify-content: space-between; align-items: flex-start; gap: 1.5rem; }
-.panel-head-row > div { display: flex; flex-direction: column; gap: 0.3rem; }
+.panel-head-row > div:not(.segmented) { display: flex; flex-direction: column; gap: 0.3rem; }
+.panel-head-row > .segmented { flex-shrink: 0; }
 .sub-heading { font-size: var(--step-0); margin-block-start: 0.5rem; }
 
 .logo-row { display: flex; gap: 1.25rem; align-items: center; padding-block-end: 1.1rem; border-block-end: 1px solid var(--line); }
@@ -635,12 +636,14 @@ kbd { font: inherit; font-size: 0.72rem; padding: 0 0.3rem; border: 1px solid cu
 .kpi-alert .stat-label, .kpi-alert .kpi-sub { color: rgb(255 255 255 / 0.82); }
 .neg-soft { color: var(--danger); }
 .flag-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.flag { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) auto auto; align-items: center; gap: 1rem; padding: 0.75rem 0; border-block-end: 1px solid var(--line); }
+.flag { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) 8rem 9.5rem; align-items: center; gap: 1rem; padding: 0.75rem 0; border-block-end: 1px solid var(--line); }
 .flag:last-child { border-block-end: 0; }
 .flag-main { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; }
 .flag-meta { display: flex; flex-wrap: wrap; gap: 0 1rem; color: var(--muted); font-size: var(--step--1); }
 .flag-review { color: var(--success); font-size: var(--step--1); }
-.flag-amount { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.flag-amount { font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; text-align: end; }
+.flag > .btn { justify-self: end; }
+.span-all { grid-column: 1 / -1; }
 .flag-amount.neg { color: var(--danger); }
 .flag.is-reviewed { opacity: 0.7; }
 .sev { justify-self: start; display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.15rem 0.6rem; border-radius: 999px; font-size: var(--step--1); font-weight: 600; white-space: nowrap; }
@@ -650,6 +653,6 @@ kbd { font: inherit; font-size: 0.72rem; padding: 0 0.3rem; border: 1px solid cu
 .sev-low { background: var(--surface-2); color: var(--ink-2); }
 .flag.is-reviewed .sev { background: var(--surface-2); color: var(--muted); }
 @media (max-width: 900px) {
-  .flag { grid-template-columns: minmax(0, 1fr) auto; }
+  .flag { grid-template-columns: minmax(0, 1fr) auto auto; }
   .flag .sev { grid-column: 1 / -1; }
 }
