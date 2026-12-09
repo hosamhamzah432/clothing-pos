@@ -435,6 +435,19 @@ export const MIGRATIONS: readonly string[] = [
     UNIQUE (kind, ref_id)
   );
   `,
+  // 8 — phones paired to see the shop (the till is the server)
+  `
+  CREATE TABLE remote_devices (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT ${TS},
+    last_seen_at TEXT,
+    last_user_id INTEGER REFERENCES users(id),
+    revoked_at TEXT
+  );
+  `,
 ];
 
 export function migrate(db: Db): { from: number; to: number } {

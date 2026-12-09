@@ -54,6 +54,7 @@ import { applyImport, exportItemsCsv, importChanges, previewImport } from './ser
 import { checkRange, salesReport, scaleForPrivacy, stockValueReport } from './services/reports.ts';
 import { checksReport, reviewFlag } from './services/checks.ts';
 import { BackupManager, type BackupHost } from './backup/manager.ts';
+import type { RemoteServer } from './remote/server.ts';
 import fs from 'node:fs';
 import { deleteExpense, listExpenseCategories, listExpenses, saveExpense, saveExpenseCategory } from './services/expenses.ts';
 import { buildXlsx, toCsv, type Cell, type Sheet } from './export/xlsx.ts';
@@ -70,7 +71,7 @@ import {
   type DocContext,
   type Table,
 } from '../shared/reportDoc.ts';
-import { dayOf } from '../shared/reports.ts';
+import { addDays, dayOf, rangeBounds } from '../shared/reports.ts';
 import { translate, hasKey } from '../renderer/i18n/i18n.ts';
 import { findTheme } from '../renderer/theme/themes.ts';
 import type { Language } from '../shared/types.ts';
@@ -98,7 +99,11 @@ export interface Platform {
   chooseFolder(): Promise<string | null>;
   /** File picker for a backup to restore. */
   chooseBackupFile(): Promise<string | null>;
+  /** The phone server (absent where there is none, e.g. inside a phone's own session). */
+  remote?: RemoteControl;
 }
+
+export type RemoteControl = Pick<RemoteServer, 'status' | 'configure' | 'pair' | 'revoke'>;
 
 const SETTINGS_ACTION: Record<SettingsKey, ActionKey> = {
   store: 'settings.store',
@@ -124,11 +129,11 @@ export class Api {
   private readonly now: () => number;
   private readonly handlers: { [M in ApiMethod]: Handler<M> };
 
-  constructor(db: Db, platform: Platform, opts: { now?: () => number } = {}) {
+  constructor(db: Db, platform: Platform, opts: { now?: () => number; device?: 'till' | 'remote' } = {}) {
     this.db = db;
     this.platform = platform;
     this.now = opts.now ?? Date.now;
-    this.auth = new Auth(db, { now: this.now });
+    this.auth = new Auth(db, { now: this.now, device: opts.device ?? 'till' });
     this.backups = new BackupManager(db, platform.backupHost, this.now);
 
     const db_ = db;
@@ -655,6 +660,63 @@ export class Api {
         const actor = this.guard('backup.restore', a.approvalCode);
         return this.backups.restore(actor, a.source, a.password ?? null);
       },
+      'remote.status': () => {
+        this.guard('remote.configure', null);
+        return this.remote().status();
+      },
+      'remote.configure': async (a) => {
+        const actor = this.guard('remote.configure', a.approvalCode);
+        return this.remote().configure(actor, { enabled: a.enabled, port: a.port });
+      },
+      'remote.pair': (a) => {
+        const actor = this.guard('remote.configure', a.approvalCode);
+        return this.remote().pair(actor);
+      },
+      'remote.revoke': (a) => {
+        const actor = this.guard('remote.configure', a.approvalCode);
+        return this.remote().revoke(actor, Number(a.id));
+      },
+      'phone.today': () => {
+        const s = this.requireSession();
+        if (sessionLevel(db_, s, 'remote.view') !== 'allowed') throw new AppError('denied', 'You don’t have access to this.', { action: 'remote.view' });
+        const today = dayOf(new Date(this.now()));
+        const report = this.buildSalesReport({ from: today, to: today }, null);
+        const scale = (f: number) => (report.scaled ? Math.round((f * privacyPct(db_)) / 100) : f);
+        // Yesterday up to the same time, for "how are we doing".
+        const nowMs = this.now();
+        const yStart = rangeBounds({ from: addDays(today, -1), to: addDays(today, -1) }).startIso;
+        const yNow = new Date(nowMs - 86_400_000).toISOString();
+        const ySales = db_.get<{ v: number | null }>("SELECT SUM(total_fils) AS v FROM sales WHERE status = 'completed' AND created_at >= ? AND created_at < ?", yStart, yNow)!.v ?? 0;
+        const yRefunds = db_.get<{ v: number | null }>('SELECT SUM(total_fils) AS v FROM refunds WHERE created_at >= ? AND created_at < ?', yStart, yNow)!.v ?? 0;
+        const shift = currentShift(db_);
+        const canCash = !hidesFigures(s) && sessionLevel(db_, s, 'shift.x_report') === 'allowed';
+        const recent = hidesFigures(s)
+          ? []
+          : db_
+              .all<{ receipt_no: number; created_at: string; total_fils: number; items_count: number; rep: string; status: 'completed' | 'voided' }>(
+                `SELECT s.receipt_no, s.created_at, s.total_fils, s.items_count, u.name AS rep, s.status
+                   FROM sales s JOIN users u ON u.id = s.rep_id WHERE s.created_at >= ? ORDER BY s.id DESC LIMIT 15`,
+                rangeBounds({ from: today, to: today }).startIso,
+              )
+              .map((r) => ({ receiptNo: r.receipt_no, at: r.created_at, totalFils: r.total_fils, items: r.items_count, rep: r.rep, status: r.status }));
+        return {
+          scaled: report.scaled,
+          netFils: report.summary.netFils,
+          salesCount: report.summary.salesCount,
+          itemsSold: report.summary.itemsSold,
+          avgSaleFils: report.summary.avgSaleFils,
+          refundsFils: report.summary.refundsFils,
+          yesterdaySoFarFils: scale(ySales - yRefunds),
+          byMethod: report.byMethod.map((m) => ({ method: m.method, amountFils: m.salesFils - m.refundsFils })),
+          shift: {
+            open: shift !== null,
+            openedAt: shift?.openedAt ?? null,
+            openedBy: shift?.openedBy ?? null,
+            expectedCashFils: shift && canCash ? shiftReport(db_, shift.id).expectedCashFils : null,
+          },
+          recent,
+        };
+      },
       'checks.report': (a) => this.buildChecksReport(a.range, a.approvalCode),
       'checks.review': (a) => {
         const actor = this.guard('report.view_discrepancies', a.approvalCode);
@@ -755,6 +817,11 @@ export class Api {
     };
     const report = salesReport(this.db, r, access, getSettings(this.db).sales.taxRateBp);
     return hidesFigures(s) ? scaleForPrivacy(report, privacyPct(this.db)) : report;
+  }
+
+  private remote(): RemoteControl {
+    if (!this.platform.remote) throw new AppError('conflict', 'Phone access isn’t available here.');
+    return this.platform.remote;
   }
 
   /** Automatic backups (start, hourly, shift close, quit). Never lets a backup problem stop the till. */

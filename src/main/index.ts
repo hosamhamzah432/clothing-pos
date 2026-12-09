@@ -7,6 +7,7 @@ import { wrapDb, type RawDatabase } from './db/db.ts';
 import { migrate } from './db/migrations.ts';
 import { Api, type Platform } from './api.ts';
 import type { BackupHost } from './backup/manager.ts';
+import { RemoteServer } from './remote/server.ts';
 import type { ApiMethod } from '../shared/api.ts';
 import { listPrinters, openCashDrawer, printReceipt, saveReceiptPdf, saveReportPdf } from './printing/printer.ts';
 
@@ -249,7 +250,15 @@ app.whenReady().then(() => {
       /* already closed */
     }
   };
-  const api = new Api(opened.db, createPlatform(dir, closeDb));
+  const platform = createPlatform(dir, closeDb);
+  // Phones: each paired phone gets its own sign-in (a separate API instance on the same data), read-only.
+  const remote = new RemoteServer({
+    db: opened.db,
+    staticDir: path.join(__dirname, '../renderer'),
+    makeApi: () => new Api(opened.db, platform, { device: 'remote' }),
+  });
+  const api = new Api(opened.db, { ...platform, remote });
+  void remote.apply();
   // Automatic backups: shortly after start (so opening stays quick), then checked every hour.
   setTimeout(() => api.autoBackup(), 30_000);
   setInterval(() => api.autoBackup(), 60 * 60_000);
@@ -271,6 +280,7 @@ app.whenReady().then(() => {
   });
 
   app.on('before-quit', () => {
+    void remote.stop();
     api.autoBackup('quit');
     closeDb();
   });

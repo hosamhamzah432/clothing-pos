@@ -14,6 +14,7 @@ import type {
 } from './inventory.ts';
 import type { CountLine, CountSummary } from './counts.ts';
 import type { ChecksReport } from './checks.ts';
+import type { PairingInfo, PhoneToday, RemoteStatus } from './phone.ts';
 import type { BackupInfo, BackupSource, BackupStatus } from './backup.ts';
 import type { DateRange, Expense, ExpenseCategory, ExpenseInput, SalesReport, StockValueReport } from './reports.ts';
 import type { ApprovalScope, HeldSale, QuickButton, Receipt, RefundMethod, RefundResult, SaleInput, ShiftReport } from './sales.ts';
@@ -193,6 +194,11 @@ export interface ApiMethods {
   'backup.pickFile': { args: WithApproval; result: BackupInfo | null };
   'backup.check': { args: WithApproval & { source: BackupSource; password?: string | null }; result: BackupInfo };
   'backup.restore': { args: WithApproval & { source: BackupSource; password?: string | null }; result: BackupInfo };
+  'phone.today': { args: void; result: PhoneToday };
+  'remote.status': { args: void; result: RemoteStatus };
+  'remote.configure': { args: WithApproval & { enabled?: boolean; port?: number }; result: RemoteStatus };
+  'remote.pair': { args: WithApproval; result: PairingInfo };
+  'remote.revoke': { args: WithApproval & { id: number }; result: RemoteStatus };
   'checks.report': { args: WithApproval & { range: DateRange }; result: ChecksReport };
   'checks.review': { args: WithApproval & { kind: string; refId: number; note: string; range: DateRange }; result: { ok: true } };
   'report.export': {

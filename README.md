@@ -50,5 +50,7 @@ Data is stored in `%APPDATA%/Clothing POS/data/` (`pos.db` plus `assets/`).
 - [x] Phase 7 — backups: automatic (daily, at shift close, on closing the app) to Documents\Clothing POS
   Backups and to a chosen USB/external drive whenever it's plugged in; optional password (AES-256-GCM);
   verified restore with a safety copy first
-- [ ] Phase 8 — phone dashboard
+- [x] Phase 8 — phone access: the till serves a phone page over HTTPS (self-signed certificate) on the
+  shop network; phones pair once with a QR code, then sign in with their own code; read-only (today,
+  reports, checks, stock); privacy view and duress show reduced figures
 - [ ] Phase 9 — polish & installer

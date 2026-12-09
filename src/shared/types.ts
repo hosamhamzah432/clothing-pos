@@ -152,6 +152,7 @@ export interface ApiErrorShape {
     | 'conflict'
     | 'password_needed'
     | 'wrong_password'
+    | 'not_paired'
     | 'internal';
   message: string;
   action?: string;
