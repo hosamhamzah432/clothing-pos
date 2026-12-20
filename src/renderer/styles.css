@@ -721,3 +721,6 @@ form.panel > .fieldset { margin-block: 1.25rem 0.5rem; padding-block-start: 1rem
 .label-size .input-num { width: 4.5rem; }
 .label-presets { margin-top: 0.4rem; }
 .label-presets .chip { min-height: 30px; padding: 0 0.6rem; font-size: 0.85rem; }
+.label-advanced { grid-column: 1 / -1; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 0.5rem 0.8rem; }
+.label-advanced > summary { cursor: pointer; color: var(--ink-2); }
+.label-advanced[open] { display: flex; flex-direction: column; gap: 0.6rem; }

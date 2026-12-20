@@ -9,7 +9,7 @@ import { Api, type Platform } from './api.ts';
 import type { BackupHost } from './backup/manager.ts';
 import { RemoteServer } from './remote/server.ts';
 import type { ApiMethod } from '../shared/api.ts';
-import { listPrinters, openCashDrawer, printReceipt, saveReceiptPdf, saveReportPdf } from './printing/printer.ts';
+import { listPrinters, openCashDrawer, printLabelsDirect, printReceipt, saveReceiptPdf, saveReportPdf } from './printing/printer.ts';
 
 const LOGO_TYPES: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 const MAX_LOGO_BYTES = 2 * 1024 * 1024;
@@ -135,6 +135,7 @@ function createPlatform(dir: string, close: () => void): Platform {
       fs.writeFileSync(result.filePath, data);
       return result.filePath;
     },
+    printLabelsDirect: (printer, labels, opts) => printLabelsDirect(printer, labels, opts),
     async printHtml(html, opts = {}) {
       const file = path.join(os.tmpdir(), `clothing-pos-print-${process.pid}-${Date.now()}.html`);
       fs.writeFileSync(file, html, 'utf8');

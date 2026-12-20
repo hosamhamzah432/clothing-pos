@@ -85,6 +85,8 @@ export interface Platform {
   removeLogo(): void;
   /** Shows the system print dialog for an HTML page (barcode labels). */
   /** Prints a page. With a printer name it goes straight there at the given page size (mm); without, Windows asks. */
+  /** Labels straight to a label printer (TSPL), each label its own HTML page. */
+  printLabelsDirect(printer: string, labels: { html: string; copies: number }[], opts: { widthMm: number; heightMm: number; gapMm: number; flip: boolean }): Promise<void>;
   printHtml(html: string, opts?: { printer?: string | null; pageMm?: { w: number; h: number } | null }): Promise<boolean>;
   /** Receipt printer. */
   printers(): Promise<{ name: string; isDefault: boolean }[]>;
@@ -681,6 +683,28 @@ export class Api {
         const printed = await this.platform.printHtml(html, { printer, pageMm });
         if (!printed && printer) throw new AppError('conflict', 'The label printer didn’t accept the job. Check it is on, has labels, and isn’t paused in Windows.');
         return { printed };
+      },
+      'labels.printDirect': async (a) => {
+        this.guard('barcode.print_labels', a.approvalCode);
+        const printer = String(a.printer ?? '').trim().slice(0, 200);
+        if (!printer) throw invalid('Choose the label printer.');
+        const widthMm = Number(a.widthMm);
+        const heightMm = Number(a.heightMm);
+        const gapMm = Number(a.gapMm ?? 2);
+        if (!(widthMm >= 15 && widthMm <= 120 && heightMm >= 15 && heightMm <= 120)) throw invalid('Label size must be 15 to 120 mm.');
+        if (!(gapMm >= 0 && gapMm <= 10)) throw invalid('The gap between labels must be 0 to 10 mm.');
+        const labels = (Array.isArray(a.labels) ? a.labels : []).map((l) => ({ html: String(l?.html ?? ''), copies: Math.trunc(Number(l?.copies)) }));
+        if (labels.length === 0 || labels.length > 500) throw invalid('Print between 1 and 500 different labels at a time.');
+        if (labels.some((l) => !(l.copies >= 1 && l.copies <= 999) || l.html.length > 200_000)) throw invalid('Each label can be printed 1 to 999 times.');
+        if (!(await this.platform.printers()).some((p) => p.name === printer)) {
+          throw new AppError('conflict', 'That label printer isn’t connected. Check it is on and plugged in, or choose it again.');
+        }
+        try {
+          await this.platform.printLabelsDirect(printer, labels, { widthMm, heightMm, gapMm, flip: Boolean(a.flip) });
+        } catch (e) {
+          throw new AppError('conflict', `The label printer didn’t accept the job: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        return { printed: true };
       },
       'labels.printers': () => {
         this.guard('barcode.print_labels');

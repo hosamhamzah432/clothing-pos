@@ -7,7 +7,7 @@ import { useApp } from '../../AppContext.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { MoneyInput } from '../../components/MoneyInput.tsx';
-import { buildLabelsHtml, printLabels } from './LabelsTab.tsx';
+import { printLabels } from './LabelsTab.tsx';
 import { LabelSetupFields, useLabelSetup } from './labelSetup.tsx';
 
 interface Entry {
@@ -67,19 +67,19 @@ export function GeneratorTab({ canGenerate }: { canGenerate: boolean }) {
 
   const print = async () => {
     const storeName = (labelLang === 'ar' ? status.settings.store.nameAr : status.settings.store.name) || status.settings.store.name;
-    const html = buildLabelsHtml(
-      entries.map((e) => ({ row: labelRow(e.code, title, subtitle, price), copies: Math.min(Number(e.copies) || 0, 500) })),
-      {
-        setup: label.setup,
-        showPrice,
-        showName: Boolean(title.trim()),
-        language: labelLang,
-        storeName,
-        price: (f) => formatMoney(f, status.settings.region.currency, { language: labelLang }),
-      },
-    );
     try {
-      await printLabels(run, html, label.setup);
+      await printLabels(
+        run,
+        entries.map((e) => ({ row: labelRow(e.code, title, subtitle, price), copies: Math.min(Number(e.copies) || 0, 500) })),
+        {
+          showPrice,
+          showName: Boolean(title.trim()),
+          language: labelLang,
+          storeName,
+          price: (f) => formatMoney(f, status.settings.region.currency, { language: labelLang }),
+        },
+        label.setup,
+      );
       toast(t('lbl.sent'), 'success');
     } catch {
       /* shown as a toast */

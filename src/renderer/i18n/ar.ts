@@ -1249,4 +1249,11 @@ export const ar: Record<MessageKey, string> = {
   'lbl.width': 'العرض بالمليمتر',
   'lbl.height': 'الارتفاع بالمليمتر',
   'lbl.sent': 'أُرسلت الملصقات إلى الطابعة.',
+  'lbl.advanced': 'إذا طُبعت الملصقات بشكل خاطئ',
+  'lbl.method': 'طريقة إرسال الملصقات',
+  'lbl.methodDirect': 'مباشرة إلى الطابعة (مُستحسن لطابعات Xprinter و TSC و Gprinter)',
+  'lbl.methodDriver': 'عبر تعريف الطابعة في Windows',
+  'lbl.gap': 'المسافة بين الملصقات (مم)',
+  'lbl.gapHint': 'عادةً ٢. قِس المسافة بين ملصقين على اللفة.',
+  'lbl.flip': 'الملصقات تخرج مقلوبة: اقلبها',
 };

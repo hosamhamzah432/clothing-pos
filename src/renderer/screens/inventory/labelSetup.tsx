@@ -12,13 +12,19 @@ export interface LabelSetup {
   heightMm: number;
   /** The Windows printer labels go to; empty = ask with the Windows print window. */
   printer: string;
+  /** direct: the program draws each label and sends it in the printer's own language (TSPL); driver: Windows draws it. */
+  method: 'direct' | 'driver';
+  /** Gap between labels on the roll, mm. */
+  gapMm: number;
+  /** Labels come out upside down: turn them round. */
+  flip: boolean;
 }
 
 export const LABEL_PRESETS: [number, number][] = [[50, 30], [40, 30], [40, 25], [30, 20], [60, 40], [50, 25]];
 export const MIN_LABEL_MM = 15;
 export const MAX_LABEL_MM = 120;
 const KEY = 'hfpos.labels';
-const DEFAULT: LabelSetup = { format: 'roll', widthMm: 50, heightMm: 30, printer: '' };
+const DEFAULT: LabelSetup = { format: 'roll', widthMm: 50, heightMm: 30, printer: '', method: 'direct', gapMm: 2, flip: false };
 
 const okMm = (n: number) => Number.isFinite(n) && n >= MIN_LABEL_MM && n <= MAX_LABEL_MM;
 
@@ -31,6 +37,9 @@ function load(): LabelSetup {
       widthMm: okMm(Number(raw.widthMm)) ? Number(raw.widthMm) : DEFAULT.widthMm,
       heightMm: okMm(Number(raw.heightMm)) ? Number(raw.heightMm) : DEFAULT.heightMm,
       printer: typeof raw.printer === 'string' ? raw.printer : '',
+      method: raw.method === 'driver' ? 'driver' : 'direct',
+      gapMm: Number.isFinite(Number(raw.gapMm)) && Number(raw.gapMm) >= 0 && Number(raw.gapMm) <= 10 ? Number(raw.gapMm) : 2,
+      flip: Boolean(raw.flip),
     };
   } catch {
     return DEFAULT;
@@ -149,6 +158,28 @@ export function LabelSetupFields({ setup, setSetup, printers }: ReturnType<typeo
             ))}
           </span>
         </Field>
+      )}
+      {setup.format === 'roll' && setup.printer && (
+        <details className="label-advanced">
+          <summary>{t('lbl.advanced')}</summary>
+          <Field label={t('lbl.method')}>
+            <select className="input" value={setup.method} onChange={(e) => setSetup({ method: e.target.value === 'driver' ? 'driver' : 'direct' })}>
+              <option value="direct">{t('lbl.methodDirect')}</option>
+              <option value="driver">{t('lbl.methodDriver')}</option>
+            </select>
+          </Field>
+          {setup.method === 'direct' && (
+            <>
+              <Field label={t('lbl.gap')} hint={t('lbl.gapHint')}>
+                <input className="input input-num" inputMode="decimal" dir="ltr" value={String(setup.gapMm)} onChange={(e) => {
+                  const v = Number(e.target.value.replace(',', '.'));
+                  if (Number.isFinite(v) && v >= 0 && v <= 10) setSetup({ gapMm: v });
+                }} />
+              </Field>
+              <label className="check"><input type="checkbox" checked={setup.flip} onChange={(e) => setSetup({ flip: e.target.checked })} /><span>{t('lbl.flip')}</span></label>
+            </>
+          )}
+        </details>
       )}
     </>
   );

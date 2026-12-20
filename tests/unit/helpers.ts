@@ -64,6 +64,9 @@ export const fakePlatform: Platform = {
   readLogoDataUrl: () => null,
   chooseLogo: async () => 'data:image/png;base64,AAAA',
   removeLogo: () => {},
+  printLabelsDirect: async (printer, labels, opts) => {
+    labelJobs.push({ html: labels.map((l) => l.html).join(''), opts: { printer, direct: { labels: labels.length, ...opts } } as never });
+  },
   printHtml: async (html, opts) => {
     labelJobs.push({ html, opts: opts ?? {} });
     return true;

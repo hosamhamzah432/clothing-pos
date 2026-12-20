@@ -194,6 +194,10 @@ export interface ApiMethods {
   'print.refund': { args: { refundNo: number }; result: { ok: true } };
   'print.shift': { args: WithApproval & { shiftId: number }; result: { ok: true } };
   'labels.print': { args: WithApproval & { html: string; printer?: string | null; pageMm?: { w: number; h: number } | null }; result: { printed: boolean } };
+  'labels.printDirect': {
+    args: WithApproval & { printer: string; widthMm: number; heightMm: number; gapMm: number; flip: boolean; labels: { html: string; copies: number }[] };
+    result: { printed: true };
+  };
   'labels.printers': { args: WithApproval; result: { name: string; isDefault: boolean }[] };
   // Reports
   'report.access': { args: void; result: ReportAccessInfo };

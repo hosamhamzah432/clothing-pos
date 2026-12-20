@@ -10,10 +10,26 @@ import { ItemPicker } from './ItemPicker.tsx';
 import { localName, variantLabel } from './names.ts';
 import { LabelSetupFields, useLabelSetup, type LabelSetup } from './labelSetup.tsx';
 
-/** Sends labels to the chosen label printer at the label's size (or asks with the Windows print window). */
-export function printLabels(run: ReturnType<typeof useApp>['run'], html: string, setup: LabelSetup) {
+type LabelOpts = Omit<Parameters<typeof buildLabelsHtml>[1], 'setup'>;
+
+/**
+ * Prints labels. On a label printer roll with a printer chosen, each label is drawn here and sent
+ * straight to the printer in its own language (TSPL); A4 sheets go through the Windows printer driver.
+ */
+export function printLabels(run: ReturnType<typeof useApp>['run'], items: { row: StockRow; copies: number }[], opts: LabelOpts, setup: LabelSetup) {
+  const wanted = items.filter((i) => i.copies > 0);
+  if (setup.format === 'roll' && setup.printer && setup.method === 'direct') {
+    return run('labels.printDirect', {
+      printer: setup.printer,
+      widthMm: setup.widthMm,
+      heightMm: setup.heightMm,
+      gapMm: setup.gapMm,
+      flip: setup.flip,
+      labels: wanted.map((i) => ({ html: buildLabelsHtml([{ row: i.row, copies: 1 }], { ...opts, setup }), copies: i.copies })),
+    });
+  }
   return run('labels.print', {
-    html,
+    html: buildLabelsHtml(wanted, { ...opts, setup }),
     printer: setup.printer || null,
     pageMm: setup.format === 'sheet' ? null : { w: setup.widthMm, h: setup.heightMm },
   });
@@ -84,12 +100,13 @@ export function LabelsTab({ initial }: { initial?: LabelRequest | null }) {
 
   const print = async () => {
     const storeName = (labelLang === 'ar' ? status.settings.store.nameAr : status.settings.store.name) || status.settings.store.name;
-    const html = buildLabelsHtml(
-      items.map((i) => ({ row: i.row, copies: Math.min(Number(i.copies) || 0, 500) })),
-      { setup: label.setup, showPrice, showName, language: labelLang, storeName, price: (f) => formatMoney(f, status.settings.region.currency, { language: labelLang }) },
-    );
     try {
-      await printLabels(run, html, label.setup);
+      await printLabels(
+        run,
+        items.map((i) => ({ row: i.row, copies: Math.min(Number(i.copies) || 0, 500) })),
+        { showPrice, showName, language: labelLang, storeName, price: (f) => formatMoney(f, status.settings.region.currency, { language: labelLang }) },
+        label.setup,
+      );
       toast(t('lbl.sent'), 'success');
     } catch {
       /* shown as a toast */

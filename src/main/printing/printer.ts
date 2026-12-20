@@ -7,6 +7,7 @@ import { printableWidthMm } from '../../shared/receipt.ts';
 import { bgraToMono, concat, dotsWide, ESC_DRAWER, ESC_INIT, receiptJob, type MonoImage } from './escpos.ts';
 import { sendToNetworkPrinter } from './network.ts';
 import { sendRawToWindowsPrinter } from './windowsRaw.ts';
+import { tsplJob, type LabelJobOptions } from './tspl.ts';
 
 const CSS_PX_PER_MM = 96 / 25.4;
 
@@ -49,6 +50,29 @@ export async function renderToDots(html: string, paperWidthMm: number): Promise<
     const size = image.getSize();
     return bgraToMono(new Uint8Array(image.toBitmap()), size.width, size.height);
   });
+}
+
+/** Renders one label (its own HTML page) at the label printer's 203 dpi: 8 dots per mm. */
+export async function renderLabel(html: string, widthMm: number, heightMm: number): Promise<MonoImage> {
+  const w = Math.round(widthMm * 8);
+  const h = Math.round(heightMm * 8);
+  const zoom = 8 / CSS_PX_PER_MM;
+  return withPage(html, { widthPx: w, zoom, offscreen: true }, async (win) => {
+    await win.webContents.insertCSS('html, body { margin: 0 !important; overflow: hidden !important; }');
+    await pageHeightCss(win);
+    win.setContentSize(w, h);
+    await new Promise((r) => setTimeout(r, 150));
+    const image = await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h });
+    const size = image.getSize();
+    return bgraToMono(new Uint8Array(image.toBitmap()), size.width, size.height);
+  });
+}
+
+/** Prints labels straight to a label printer in its own language (TSPL), through the Windows spooler. */
+export async function printLabelsDirect(printer: string, labels: { html: string; copies: number }[], o: LabelJobOptions): Promise<void> {
+  const images: { img: MonoImage; copies: number }[] = [];
+  for (const l of labels) images.push({ img: await renderLabel(l.html, o.widthMm, o.heightMm), copies: l.copies });
+  await sendRawToWindowsPrinter(printer, tsplJob(images, o));
 }
 
 /** Prints through the Windows printer driver (any printer, including A4 printers). */

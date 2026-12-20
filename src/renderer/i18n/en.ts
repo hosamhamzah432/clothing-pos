@@ -1247,6 +1247,13 @@ export const en = {
   'lbl.width': 'Width in mm',
   'lbl.height': 'Height in mm',
   'lbl.sent': 'Labels sent to the printer.',
+  'lbl.advanced': 'If labels print wrongly',
+  'lbl.method': 'How labels are sent',
+  'lbl.methodDirect': 'Straight to the printer (recommended for Xprinter, TSC, Gprinter)',
+  'lbl.methodDriver': 'Through the Windows printer driver',
+  'lbl.gap': 'Gap between labels (mm)',
+  'lbl.gapHint': 'Usually 2. Measure the space between two labels on the roll.',
+  'lbl.flip': 'Labels come out upside down: turn them round',
 } as const;
 
 export type MessageKey = keyof typeof en;

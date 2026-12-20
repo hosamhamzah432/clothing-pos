@@ -255,3 +255,29 @@ test('labels go straight to the chosen label printer at a custom size', async ()
   const rep = await api.call('labels.printers', {});
   assert.equal(!rep.ok && rep.error.code, 'approval_required');
 });
+
+test('TSPL label job: size, gap, one picture per label with its copies, black dots as 0 bits', async () => {
+  const { tsplJob, tsplBitmap } = await import('../../src/main/printing/tspl.ts');
+  const img = { width: 10, height: 2, dots: Uint8Array.from([1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]) };
+  const bm = tsplBitmap(img);
+  assert.equal(bm.widthBytes, 2);
+  assert.deepEqual([...bm.data], [0b01111111, 0b00111111, 0xff, 0xff]);
+  const job = Buffer.from(tsplJob([{ img, copies: 3 }, { img, copies: 1 }], { widthMm: 40, heightMm: 30, gapMm: 2, flip: false })).toString('latin1');
+  assert.match(job, /^SIZE 40 mm,30 mm\r\nGAP 2 mm,0 mm\r\nDIRECTION 1,0\r\n/);
+  assert.equal(job.match(/BITMAP 0,0,2,2,0,/g)?.length, 2);
+  assert.match(job, /PRINT 1,3\r\n[\s\S]*PRINT 1,1\r\n$/);
+  assert.match(Buffer.from(tsplJob([{ img, copies: 1 }], { widthMm: 40, heightMm: 30, gapMm: 2, flip: true })).toString('latin1'), /DIRECTION 0,0/);
+});
+
+test('direct label printing checks the printer, size and counts', async () => {
+  const { api } = await shop();
+  const { labelJobs } = await import('./helpers.ts');
+  labelJobs.length = 0;
+  const base = { printer: 'Receipt printer', widthMm: 40, heightMm: 30, gapMm: 2, flip: false, labels: [{ html: '<p>a</p>', copies: 5 }] };
+  await ok(api.call('labels.printDirect', base));
+  assert.equal(labelJobs.length, 1);
+  for (const bad of [{ printer: 'Nope' }, { widthMm: 10 }, { gapMm: 20 }, { labels: [] }, { labels: [{ html: 'x', copies: 0 }] }]) {
+    const r = await api.call('labels.printDirect', { ...base, ...bad });
+    assert.ok(!r.ok, JSON.stringify(bad));
+  }
+});
