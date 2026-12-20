@@ -155,9 +155,9 @@ export function SoldByDialog({ onPick, onClose }: { onPick(rep: { id: number; na
       {error && <p className="form-error">{error}</p>}
       <CodePad
         submitLabel={t('pos.apply')}
-        onSubmit={async (code) => {
+        onSubmit={async (username, pin) => {
           try {
-            onPick(await run('rep.identify', { code }, { quiet: true }));
+            onPick(await run('rep.identify', { code: `${username}:${pin}` }, { quiet: true }));
           } catch (e) {
             const shape = (e as { shape?: Parameters<typeof errorText>[0] }).shape;
             setError(shape ? errorText(shape) : t('error.invalid_code'));

@@ -30,6 +30,8 @@ export interface Variant {
   costFils: number | null;
   priceFils: number;
   qtyOnHand: number;
+  /** Units kept in the outside storage: not in the shop and not for sale. */
+  qtyOutside: number;
   reorderLevel: number;
   isActive: boolean;
 }
@@ -62,6 +64,8 @@ export interface StockRow {
   costFils: number | null;
   priceFils: number;
   qtyOnHand: number;
+  /** Units in the outside storage. */
+  qtyOutside: number;
   reorderLevel: number;
   isActive: boolean;
 }
@@ -78,6 +82,8 @@ export interface VariantInput {
   reorderLevel: number;
   /** Only for new variants: starting stock, recorded as an opening movement. */
   openingQty?: number;
+  /** Only for new variants: units put straight into the outside storage. */
+  openingOutside?: number;
   isActive?: boolean;
 }
 
@@ -92,7 +98,18 @@ export interface ProductInput {
   variants: VariantInput[];
 }
 
-export type MovementReason = 'sale' | 'return' | 'receive' | 'adjust' | 'count' | 'damaged' | 'lost' | 'import' | 'opening';
+export type MovementReason =
+  | 'sale' | 'return' | 'receive' | 'adjust' | 'count' | 'damaged' | 'lost' | 'import' | 'opening'
+  // Outside storage
+  | 'storage_add' | 'storage_bring_in' | 'storage_adjust';
+
+/** A line for adding to, or bringing in from, the outside storage. */
+export interface StorageLine {
+  variantId: number;
+  qty: number;
+  /** Only when adding to storage; ignored when the person can't see costs. */
+  unitCostFils?: number;
+}
 export const ADJUST_REASONS = ['adjust', 'damaged', 'lost'] as const;
 export type AdjustReason = (typeof ADJUST_REASONS)[number];
 
@@ -108,6 +125,8 @@ export interface Movement {
   note: string;
   userName: string | null;
   approverName: string | null;
+  /** Where the change happened. */
+  location: 'store' | 'outside';
 }
 
 export interface ReceiveLine {

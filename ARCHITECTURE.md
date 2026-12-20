@@ -136,7 +136,10 @@ All tables have `id` (integer PK), `created_at` and `updated_at` (UTC ISO). Name
 - **roles**: `name`, `is_builtin`, `is_admin`
 - **permissions**: `role_id`, `action_key`, `level` (`allowed` | `approval` | `denied`)
 - **users**: `name`, `role_id`, `code_hash`, `language`, `commission_pct`, `is_active`, `failed_attempts`, `locked_until`
-- **special_codes**: `kind` (`privacy` | `duress`), `code_hash`, `config_json` (e.g. display %), `is_enabled`
+- **special_codes**: no longer used (emptied by migration 10). The hidden summary account lives in settings (`_internal.summary_account`: username, salted hash, enabled).
+- **users.username**: sign-in name (unique, case-insensitive). Everyone signs in with username + PIN; approvals are `username:PIN`.
+- **payroll_entries**: owner-only payroll; each row points at an expense in the `kind = 'payroll'` expense category.
+- **product_variants.qty_outside** + **storage_movements** (append-only): the outside storage; bringing stock in writes a `receive` movement with `ref_type = 'outside_storage'`.
 - **sessions**: `user_id`, `mode` (`normal` | `privacy` | `duress`), `started_at`, `ended_at`, `device` (`till` | `remote`)
 - **remote_accounts**: `user_id`, `password_hash`, `totp_secret_enc`, `last_login_at`
 
@@ -229,8 +232,8 @@ Default for the Sales Rep role: sales and holds are allowed; refunds, cash back,
 | Mode | Entered with | Behavior |
 |---|---|---|
 | Normal | User's own code | Permissions per role |
-| Privacy view | Privacy code | Admin screens are view-only. Sales, profit and cash figures are scaled by the set % on screen only (desktop and phone). Exports, printing of reports, sales, refunds and settings are disabled. Logged, and visible only to the real admin. |
-| Duress | Duress code | The app looks normal, but report figures are replaced by "Reports temporarily unavailable". A silent alert is sent to the owner's phone. |
+| Summary view | Hidden account (username + password set by the owner) | Its own screen only: sales and expenses for a period at 30%, scaled in the main process; no payroll, items, cost, checks, exports or printing. Every other API method is refused. Not logged, not in staff lists. |
+| (Duress) | Removed | Removed in the December update; old alerts stay readable in Checks. |
 
 ## 8. Screens
 
@@ -244,7 +247,7 @@ Default for the Sales Rep role: sales and holds are allowed; refunds, cash back,
 8. **Reports**: preset/custom range, summary cards, charts, tables, export PDF/Excel/CSV.
 9. **Discrepancies**: negative stock, unreconciled items, rep anomalies.
 10. **Audit log**: filterable, read-only.
-11. **Settings**: store info, tax, currency, users, roles and permission matrix, special codes, quick buttons, receipt designer, printers and scanner test, themes and logo, language, backups and restore, remote access.
+11. **Settings**: store info, tax, currency, users, roles and permission matrix, summary account, quick buttons, receipt designer, printers and scanner test, themes and logo, language, backups and restore, remote access.
 12. **Phone dashboard (PWA)**: today, reps, cash, stock alerts, security alerts, reports with PDF.
 
 ## 9. Hardware

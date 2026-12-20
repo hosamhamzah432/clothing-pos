@@ -452,6 +452,51 @@ export const MIGRATIONS: readonly string[] = [
   `
   ALTER TABLE users ADD COLUMN phone_pin_hash TEXT;
   `,
+  // 10 — usernames, payroll, outside storage, printer drawer/paper settings live in settings JSON
+  `
+  ALTER TABLE users ADD COLUMN username TEXT;
+  UPDATE users SET username = lower(replace(trim(name), ' ', '.'));
+  UPDATE users SET username = 'user' || id WHERE username IS NULL OR username = '';
+  UPDATE users SET username = username || id
+   WHERE EXISTS (SELECT 1 FROM users o WHERE o.id < users.id AND lower(o.username) = lower(users.username));
+  CREATE UNIQUE INDEX idx_users_username ON users(lower(username));
+
+  ALTER TABLE expense_categories ADD COLUMN kind TEXT NOT NULL DEFAULT '';
+  INSERT INTO expense_categories (name_en, name_ar, icon, sort_order, kind) VALUES ('Payroll', 'كشف الرواتب', 'salary', 0, 'payroll');
+
+  CREATE TABLE payroll_entries (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    period TEXT NOT NULL,
+    amount_fils INTEGER NOT NULL CHECK (amount_fils > 0),
+    method TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    expense_id INTEGER NOT NULL REFERENCES expenses(id),
+    created_by INTEGER NOT NULL REFERENCES users(id),
+    created_at TEXT NOT NULL DEFAULT ${TS}
+  );
+  CREATE INDEX idx_payroll_period ON payroll_entries(period);
+
+  ALTER TABLE product_variants ADD COLUMN qty_outside INTEGER NOT NULL DEFAULT 0 CHECK (qty_outside >= 0);
+  CREATE TABLE storage_movements (
+    id INTEGER PRIMARY KEY,
+    at TEXT NOT NULL DEFAULT ${TS},
+    variant_id INTEGER NOT NULL REFERENCES product_variants(id),
+    qty_change INTEGER NOT NULL CHECK (qty_change <> 0),
+    reason TEXT NOT NULL CHECK (reason IN ('add','bring_in','adjust')),
+    qty_after INTEGER NOT NULL,
+    unit_cost_fils INTEGER NOT NULL DEFAULT 0,
+    note TEXT NOT NULL DEFAULT '',
+    user_id INTEGER REFERENCES users(id)
+  );
+  CREATE INDEX idx_storage_moves_variant ON storage_movements(variant_id, at);
+  CREATE TRIGGER storage_movements_no_update BEFORE UPDATE ON storage_movements
+  BEGIN SELECT RAISE(ABORT, 'storage_movements is append-only'); END;
+  CREATE TRIGGER storage_movements_no_delete BEFORE DELETE ON storage_movements
+  BEGIN SELECT RAISE(ABORT, 'storage_movements is append-only'); END;
+
+  DELETE FROM special_codes;
+  `,
 ];
 
 export function migrate(db: Db): { from: number; to: number } {

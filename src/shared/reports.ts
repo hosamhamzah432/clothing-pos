@@ -238,12 +238,16 @@ export interface StockValueRow {
   units: number;
   costFils: number;
   retailFils: number;
+  /** Kept in the outside storage (not in the shop). */
+  outsideUnits: number;
+  outsideCostFils: number;
+  outsideRetailFils: number;
 }
 
 export interface StockValueReport {
   scaled: boolean;
   rows: StockValueRow[];
-  totals: { items: number; units: number; costFils: number; retailFils: number };
+  totals: { items: number; units: number; costFils: number; retailFils: number; outsideUnits: number; outsideCostFils: number; outsideRetailFils: number };
   /** Variants sold out of stock (negative on hand); counted as zero in the value. */
   negativeCount: number;
 }
@@ -302,3 +306,15 @@ export const EXPENSE_ICONS = [
   'other',
 ] as const;
 export type ExpenseIcon = (typeof EXPENSE_ICONS)[number];
+
+/** What the hidden summary account sees: reduced figures only. */
+export interface SummaryViewData {
+  range: DateRange;
+  granularity: 'day' | 'month';
+  salesFils: number;
+  refundsFils: number;
+  netFils: number;
+  expensesFils: number;
+  series: { key: string; netFils: number }[];
+  expenses: { nameEn: string; nameAr: string; icon: string; amountFils: number }[];
+}

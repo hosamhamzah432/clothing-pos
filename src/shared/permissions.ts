@@ -45,6 +45,8 @@ export const ACTIONS = [
   { key: 'shift.x_report', group: 'refunds_cash' },
   { key: 'shift.close_z', group: 'refunds_cash' },
   // Inventory
+  { key: 'inventory.view', group: 'inventory' },
+  { key: 'storage.manage', group: 'inventory' },
   { key: 'category.manage', group: 'inventory' },
   { key: 'product.create', group: 'inventory' },
   { key: 'product.edit', group: 'inventory' },
@@ -71,6 +73,7 @@ export const ACTIONS = [
   { key: 'expense.edit', group: 'expenses' },
   { key: 'expense.delete', group: 'expenses' },
   { key: 'expense.manage_categories', group: 'expenses' },
+  { key: 'payroll.manage', group: 'expenses' },
   // Users
   { key: 'user.manage', group: 'users' },
   { key: 'role.manage', group: 'users' },
@@ -118,14 +121,7 @@ const MANAGER_DEFAULTS: Partial<Record<ActionKey, Level>> = {
   'shift.open': 'allowed',
   'shift.x_report': 'allowed',
   'shift.close_z': 'allowed',
-  'category.manage': 'allowed',
-  'product.create': 'allowed',
-  'product.edit': 'allowed',
-  'product.edit_price': 'allowed',
-  'stock.receive': 'allowed',
-  'stock.count_start': 'allowed',
   'barcode.print_labels': 'allowed',
-  'inventory.export': 'allowed',
   'report.view_sales_totals': 'allowed',
   'report.view_by_rep': 'allowed',
   'report.view_discrepancies': 'allowed',
@@ -133,7 +129,21 @@ const MANAGER_DEFAULTS: Partial<Record<ActionKey, Level>> = {
   'expense.edit': 'allowed',
   'hardware.test_print': 'allowed',
   'backup.run': 'allowed',
-  // Denied outright for managers by default
+  // Denied outright for managers by default (the stock room is the owner's)
+  'inventory.view': 'denied',
+  'storage.manage': 'denied',
+  'category.manage': 'denied',
+  'product.create': 'denied',
+  'product.edit': 'denied',
+  'product.edit_cost': 'denied',
+  'product.edit_price': 'denied',
+  'product.delete': 'denied',
+  'stock.receive': 'denied',
+  'stock.adjust': 'denied',
+  'stock.count_start': 'denied',
+  'stock.count_apply': 'denied',
+  'inventory.import': 'denied',
+  'inventory.export': 'denied',
   'user.manage': 'denied',
   'role.manage': 'denied',
   'permission.edit': 'denied',
@@ -169,12 +179,13 @@ const SALES_REP_DEFAULTS: Partial<Record<ActionKey, Level>> = {
   'shift.x_report': 'approval',
   'shift.close_z': 'approval',
   'report.view_sales_totals': 'approval',
-  'product.create': 'approval',
-  'stock.receive': 'approval',
   'barcode.print_labels': 'approval',
   'expense.create': 'approval',
   // Everything else: not allowed
 };
+
+/** Only the owner (admin) can ever do these; they cannot be given to another role. */
+export const OWNER_ONLY_ACTIONS: ReadonlySet<ActionKey> = new Set<ActionKey>(['payroll.manage', 'special_codes.manage']);
 
 export function defaultLevel(roleKey: string | null, action: ActionKey): Level {
   switch (roleKey) {
@@ -189,26 +200,5 @@ export function defaultLevel(roleKey: string | null, action: ActionKey): Level {
   }
 }
 
-/** What a privacy-view session may do: look at figures (shown scaled), nothing else. */
-export const PRIVACY_VIEW_ACTIONS: ReadonlySet<ActionKey> = new Set<ActionKey>([
-  'report.view_sales_totals',
-  'report.view_profit',
-  'report.view_by_rep',
-  'report.view_inventory_value',
-  'remote.view',
-]);
-
-/** Blocked in a duress session even for the admin, so nothing sensitive can be taken away. */
-export const DURESS_BLOCKED_ACTIONS: ReadonlySet<ActionKey> = new Set<ActionKey>([
-  'report.export',
-  'audit.view',
-  'special_codes.manage',
-  'user.manage',
-  'role.manage',
-  'permission.edit',
-  'backup.run',
-  'backup.configure',
-  'backup.restore',
-  'remote.configure',
-  'inventory.export',
-]);
+/** The summary view (the hidden account) can do nothing in the app; it only has its own summary screen. */
+export const PRIVACY_VIEW_ACTIONS: ReadonlySet<ActionKey> = new Set<ActionKey>();

@@ -10,13 +10,15 @@ import type {
   ReceiveLine,
   SizePreset,
   StockRow,
+  StorageLine,
   Supplier,
 } from './inventory.ts';
+import type { PayrollEntry, PayrollInput } from './payroll.ts';
 import type { CountLine, CountSummary } from './counts.ts';
 import type { ChecksReport } from './checks.ts';
 import type { PairingInfo, PhoneToday, RemoteStatus } from './phone.ts';
 import type { BackupInfo, BackupSource, BackupStatus } from './backup.ts';
-import type { DateRange, Expense, ExpenseCategory, ExpenseInput, SalesReport, StockValueReport } from './reports.ts';
+import type { DateRange, Expense, ExpenseCategory, ExpenseInput, SalesReport, StockValueReport, SummaryViewData } from './reports.ts';
 import type { ApprovalScope, HeldSale, QuickButton, Receipt, RefundMethod, RefundResult, SaleInput, ShiftReport } from './sales.ts';
 
 export interface OpenShiftInfo {
@@ -51,7 +53,6 @@ import type {
   RoleRow,
   Session,
   SettingsKey,
-  SpecialCodeStatus,
   UserRow,
 } from './types.ts';
 
@@ -63,10 +64,10 @@ export interface WithApproval {
 export interface ApiMethods {
   'app.status': { args: void; result: AppStatus };
   'setup.run': {
-    args: { storeName: string; storeNameAr: string; phone: string; language: Language; adminName: string; adminCode: string };
+    args: { storeName: string; storeNameAr: string; phone: string; language: Language; adminName: string; adminUsername?: string; adminCode: string };
     result: AppStatus;
   };
-  'auth.login': { args: { code: string }; result: AppStatus };
+  'auth.login': { args: { username: string; code: string }; result: AppStatus };
   'auth.logout': { args: void; result: AppStatus };
   'auth.phoneLogin': { args: { userId: number; pin: string }; result: AppStatus };
   'phone.people': { args: void; result: { id: number; name: string }[] };
@@ -78,11 +79,11 @@ export interface ApiMethods {
 
   'users.list': { args: WithApproval; result: UserRow[] };
   'users.create': {
-    args: WithApproval & { name: string; roleId: number; language: Language; commissionBp: number; code: string };
+    args: WithApproval & { name: string; username?: string; roleId: number; language: Language; commissionBp: number; code: string };
     result: UserRow[];
   };
   'users.update': {
-    args: WithApproval & { id: number; name: string; roleId: number; language: Language; commissionBp: number; isActive: boolean };
+    args: WithApproval & { id: number; name: string; username?: string; roleId: number; language: Language; commissionBp: number; isActive: boolean };
     result: UserRow[];
   };
   'users.changeCode': { args: WithApproval & { id: number; code: string }; result: UserRow[] };
@@ -93,12 +94,17 @@ export interface ApiMethods {
   'roles.delete': { args: WithApproval & { id: number }; result: RoleRow[] };
   'roles.setLevel': { args: WithApproval & { roleId: number; action: ActionKey; level: Level }; result: RoleRow[] };
 
-  'special.list': { args: WithApproval; result: SpecialCodeStatus[] };
-  'special.save': {
-    args: WithApproval & { kind: 'privacy' | 'duress'; code: string | null; enabled: boolean; config?: { displayPct: number } };
-    result: SpecialCodeStatus[];
+  'summary.status': { args: WithApproval; result: { username: string; set: boolean; enabled: boolean } };
+  'summary.save': {
+    args: WithApproval & { username?: string; password?: string | null; enabled?: boolean };
+    result: { username: string; set: boolean; enabled: boolean };
   };
-  'special.remove': { args: WithApproval & { kind: 'privacy' | 'duress' }; result: SpecialCodeStatus[] };
+  'summary.view': { args: { range: DateRange }; result: SummaryViewData };
+
+  'payroll.people': { args: void; result: { id: number; name: string; isActive: boolean }[] };
+  'payroll.list': { args: { period?: string | null }; result: PayrollEntry[] };
+  'payroll.add': { args: WithApproval & { entry: PayrollInput }; result: PayrollEntry };
+  'payroll.delete': { args: { id: number; reason: string }; result: { ok: true } };
 
   'audit.list': {
     args: WithApproval & { from?: string; to?: string; userId?: number; actionPrefix?: string; limit?: number; offset?: number };
@@ -120,7 +126,7 @@ export interface ApiMethods {
   'inv.saveSizePreset': { args: WithApproval & { name: string; values: string[] }; result: SizePreset[] };
   'inv.deleteSizePreset': { args: WithApproval & { id: string }; result: SizePreset[] };
   'inv.stock': {
-    args: { search?: string; categoryId?: number | null; lowStock?: boolean; includeArchived?: boolean; limit?: number; offset?: number };
+    args: { search?: string; categoryId?: number | null; lowStock?: boolean; outside?: boolean; includeArchived?: boolean; limit?: number; offset?: number };
     result: { rows: StockRow[]; total: number; canSeeCost: boolean };
   };
   'inv.product': { args: { id: number }; result: { product: Product; canSeeCost: boolean } };
@@ -137,6 +143,9 @@ export interface ApiMethods {
     result: { qtyOnHand: number };
   };
   'inv.movements': { args: { variantId: number }; result: Movement[] };
+  'storage.add': { args: WithApproval & { lines: StorageLine[]; note?: string }; result: { ok: true } };
+  'storage.bringIn': { args: WithApproval & { lines: StorageLine[]; note?: string }; result: { ok: true } };
+  'storage.setQty': { args: WithApproval & { variantId: number; qty: number; note: string }; result: { qtyOutside: number } };
   'inv.exportCsv': { args: WithApproval; result: { csv: string } };
   'inv.importPreview': { args: WithApproval & { csv: string }; result: ImportPreview };
   'inv.importApply': { args: WithApproval & { csv: string }; result: ImportPreview };
@@ -178,6 +187,7 @@ export interface ApiMethods {
   // Printing
   'print.printers': { args: void; result: { name: string; isDefault: boolean }[] };
   'print.test': { args: WithApproval; result: { ok: true } };
+  'print.testDrawer': { args: WithApproval; result: { ok: true } };
   'print.sale': { args: WithApproval & { saleId: number; receipt: boolean }; result: { printed: boolean; drawer: boolean } };
   'print.salePdf': { args: WithApproval & { saleId: number }; result: { path: string | null } };
   'print.refund': { args: { refundNo: number }; result: { ok: true } };
@@ -202,7 +212,7 @@ export interface ApiMethods {
   'remote.myPin': { args: void; result: { allowed: boolean; hasPin: boolean } };
   'remote.setMyPin': { args: { pin: string | null }; result: { allowed: boolean; hasPin: boolean } };
   'remote.configure': { args: WithApproval & { enabled?: boolean; port?: number }; result: RemoteStatus };
-  'remote.pair': { args: WithApproval; result: PairingInfo };
+  'remote.pair': { args: WithApproval & { address?: string | null }; result: PairingInfo };
   'remote.revoke': { args: WithApproval & { id: number }; result: RemoteStatus };
   'checks.report': { args: WithApproval & { range: DateRange }; result: ChecksReport };
   'checks.review': { args: WithApproval & { kind: string; refId: number; note: string; range: DateRange }; result: { ok: true } };
@@ -226,6 +236,8 @@ export interface ReportAccessInfo {
   stock: Level;
   export: Level;
   checks: Level;
+  /** The item list (the stock room, owner only by default). */
+  items: Level;
 }
 
 export type ApiMethod = keyof ApiMethods;

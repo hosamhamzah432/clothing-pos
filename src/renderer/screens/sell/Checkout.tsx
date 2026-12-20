@@ -185,7 +185,8 @@ export function Checkout({ levels, shift, active, onShiftClosed }: { levels: Rec
     const after = priceCart(lines, cart.cartDiscount);
     const over = linesOverLimit(after, settings.maxDiscountPct).includes(lines.indexOf(next));
     const actions: ActionKey[] = [];
-    if (next.unitPriceFils !== next.listPriceFils) actions.push('sale.price_override');
+    // Items saved without a price have their price typed at the till; that isn't a price change.
+    if (next.unitPriceFils !== next.listPriceFils && next.listPriceFils > 0) actions.push('sale.price_override');
     if (next.discount) actions.push('sale.discount_line');
     if (over && !cart.cartDiscount) actions.push('sale.discount_over_limit');
     const fewer = next.qty < line.qty;
@@ -240,6 +241,17 @@ export function Checkout({ levels, shift, active, onShiftClosed }: { levels: Rec
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  // An item saved without a price: ask for its price as soon as it lands in the cart.
+  const askedPrice = useRef(new Set<string>());
+  useEffect(() => {
+    if (dialog) return;
+    const open = cart.lines.find((l) => l.variantId !== null && l.listPriceFils === 0 && l.unitPriceFils === 0 && !askedPrice.current.has(l.key));
+    if (open) {
+      askedPrice.current.add(open.key);
+      setDialog({ kind: 'line', key: open.key });
+    }
+  }, [cart.lines, dialog]);
 
   const editing = dialog?.kind === 'line' ? cart.lines.find((l) => l.key === dialog.key) : undefined;
 
@@ -476,10 +488,10 @@ export function Checkout({ levels, shift, active, onShiftClosed }: { levels: Rec
               dispatch({ type: 'clear' });
               if (cart.credit && left > 0) dispatch({ type: 'credit', credit: { ...cart.credit, balanceFils: left } });
               setDialog({ kind: 'receipt', receipt });
-              // Print the receipt (and open the drawer for cash) without holding up the next customer.
+              // Print the receipt and open the cash drawer without holding up the next customer.
               const printer = status.settings.printer;
-              if (printer.transport !== 'none') {
-                run('print.sale', { saleId: receipt.id, receipt: printer.autoPrint }, { quiet: true }).catch((e: unknown) => {
+              if (printer.transport !== 'none' || printer.drawerPort) {
+                run('print.sale', { saleId: receipt.id, receipt: printer.autoPrint && printer.transport !== 'none' }, { quiet: true }).catch((e: unknown) => {
                   const reason = (e as { shape?: { message?: string } }).shape?.message ?? '';
                   toast(t('rcpt.printFailed', { reason }), 'error');
                 });

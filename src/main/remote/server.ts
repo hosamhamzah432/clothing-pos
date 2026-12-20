@@ -63,14 +63,20 @@ const SECURITY_HEADERS: Record<string, string> = {
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 
-/** IPv4 addresses on this computer's networks, private ranges first. */
+/** Tailscale gives each device an address in 100.64.0.0/10; it reaches the till from anywhere. */
+export function isTailscaleAddress(ip: string): boolean {
+  const p = ip.split('.').map(Number);
+  return p.length === 4 && p[0] === 100 && p[1] >= 64 && p[1] <= 127;
+}
+
+/** IPv4 addresses on this computer's networks: Tailscale first (works anywhere), then the shop network. */
 export function lanAddresses(): string[] {
   const out: string[] = [];
   for (const list of Object.values(os.networkInterfaces())) {
     for (const a of list ?? []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
   }
-  const priv = (ip: string) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip);
-  return [...new Set(out)].sort((a, b) => Number(priv(b)) - Number(priv(a)));
+  const rank = (ip: string) => (isTailscaleAddress(ip) ? 2 : /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip) ? 1 : 0);
+  return [...new Set(out)].sort((a, b) => rank(b) - rank(a));
 }
 
 export class RemoteServer {
@@ -101,11 +107,18 @@ export class RemoteServer {
     return { ...DEFAULT, ...(getInternal<Partial<Config>>(this.db, 'remote') ?? {}) };
   }
 
+  /**
+   * The till's certificate. It names the addresses it answers on; when a Tailscale address appears that
+   * it doesn't name yet (Tailscale was just installed), a new one is made so phones outside can connect.
+   */
   private identity(): TlsIdentity {
-    let id = getInternal<TlsIdentity>(this.db, 'remote_tls');
-    if (!id) {
+    let id = getInternal<TlsIdentity & { ips?: string[] }>(this.db, 'remote_tls');
+    const now = this.addresses();
+    const missing = now.filter(isTailscaleAddress).some((ip) => !(id?.ips ?? []).includes(ip));
+    if (!id || missing) {
       const store = getSettings(this.db).store.name || 'Clothing POS';
-      id = makeSelfSigned(`${store} till`, this.addresses());
+      const ips = [...new Set([...(id?.ips ?? []), ...now])].slice(0, 20);
+      id = { ...makeSelfSigned(`${store} till`, ips), ips };
       setInternal(this.db, 'remote_tls', id);
     }
     return id;
@@ -180,6 +193,7 @@ export class RemoteServer {
       running: this.server !== null,
       port: this.runningPort || c.port,
       addresses: this.addresses(),
+      tailscale: this.addresses().find(isTailscaleAddress) ?? null,
       fingerprint: id?.fingerprint ?? null,
       error: c.enabled ? this.error : null,
       devices: this.db
@@ -203,10 +217,19 @@ export class RemoteServer {
     return this.status();
   }
 
-  /** A one-time link (and QR code) for one phone, valid for ten minutes. */
-  pair(actor: Actor): PairingInfo {
+  /**
+   * A one-time link (and QR code) for one phone, valid for ten minutes. With Tailscale on the till the
+   * link uses its Tailscale address, so the phone keeps working in the shop and away from it.
+   */
+  pair(actor: Actor, wanted?: string | null): PairingInfo {
     if (!this.server) throw new AppError('conflict', 'Turn on phone access first.');
-    const address = this.addresses()[0];
+    const list = this.addresses();
+    if (wanted && !list.includes(wanted)) throw invalid('That address isn’t on this computer any more.');
+    const address = wanted || list[0];
+    // Tailscale may have been switched on since the server started: answer with a certificate that names it.
+    const before = getInternal<TlsIdentity>(this.db, 'remote_tls')?.fingerprint;
+    const id = this.identity();
+    if (id.fingerprint !== before) this.server.setSecureContext({ key: id.key, cert: id.cert });
     if (!address) throw new AppError('conflict', 'This computer isn’t connected to a network.');
     for (const [t, exp] of this.pairings) if (exp < this.now()) this.pairings.delete(t);
     const token = crypto.randomBytes(18).toString('base64url');
@@ -214,7 +237,7 @@ export class RemoteServer {
     this.pairings.set(sha256(token), expires);
     audit(this.db, actor, { action: 'remote.pair', entity: 'remote' });
     const url = `https://${address}:${this.runningPort}/pair/${token}`;
-    return { url, qr: encodeQr(url), expiresAt: new Date(expires).toISOString() };
+    return { url, qr: encodeQr(url), expiresAt: new Date(expires).toISOString(), anywhere: isTailscaleAddress(address) };
   }
 
   revoke(actor: Actor, id: number): RemoteStatus {

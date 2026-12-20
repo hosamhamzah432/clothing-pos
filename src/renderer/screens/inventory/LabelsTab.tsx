@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import type { StockRow } from '../../../shared/inventory.ts';
+import { useEffect, useState } from 'react';
+import type { Category, StockRow } from '../../../shared/inventory.ts';
 import { barcodeSvg } from '../../../shared/barcodeSvg.ts';
 import { formatMoney } from '../../../shared/money.ts';
 import type { Language } from '../../../shared/types.ts';
@@ -56,9 +56,18 @@ export function buildLabelsHtml(
   </style></head><body><div class="sheet">${labels.join('')}</div></body></html>`;
 }
 
-export function LabelsTab() {
+/** Labels waiting to be printed, handed over from another tab (a delivery, items brought in from storage). */
+export type LabelRequest = { row: StockRow; copies: number }[];
+
+export function LabelsTab({ initial }: { initial?: LabelRequest | null }) {
   const { t, run, status, language, num } = useApp();
-  const [items, setItems] = useState<{ row: StockRow; copies: string }[]>([]);
+  const [items, setItems] = useState<{ row: StockRow; copies: string }[]>(() => (initial ?? []).map((i) => ({ row: i.row, copies: String(i.copies) })));
+  const [browsing, setBrowsing] = useState(false);
+  const add = (rows: StockRow[], copies?: (r: StockRow) => number) =>
+    setItems((list) => {
+      const have = new Set(list.map((i) => i.row.variantId));
+      return [...list, ...rows.filter((r) => !have.has(r.variantId)).map((row) => ({ row, copies: String(copies ? copies(row) : Math.max(row.qtyOnHand, 1)) }))];
+    });
   const [format, setFormat] = useState<Format>('sheet');
   const [showPrice, setShowPrice] = useState(true);
   const [showName, setShowName] = useState(true);
@@ -104,10 +113,12 @@ export function LabelsTab() {
           <label className="check"><input type="checkbox" checked={showPrice} onChange={(e) => setShowPrice(e.target.checked)} /><span>{t('lbl.showPrice')}</span></label>
         </div>
       </div>
-      <ItemPicker
-        placeholder={t('rcv.scan')}
-        onPick={(row) => setItems((list) => (list.some((i) => i.row.variantId === row.variantId) ? list : [...list, { row, copies: String(Math.max(row.qtyOnHand, 1)) }]))}
-      />
+      <div className="picker-row">
+        <ItemPicker placeholder={t('rcv.scan')} onPick={(row) => add([row])} />
+        <button type="button" className="btn" onClick={() => setBrowsing(true)}><Icon name="search" size={18} />{t('lbl.browse')}</button>
+        {items.length > 0 && <button type="button" className="btn btn-ghost" onClick={() => setItems([])}>{t('lbl.clearAll')}</button>}
+      </div>
+      {browsing && <BrowseItems onAdd={(rows) => { add(rows); setBrowsing(false); }} onClose={() => setBrowsing(false)} />}
       {items.length === 0 ? (
         <p className="muted empty">{t('lbl.empty')}</p>
       ) : (
@@ -133,6 +144,91 @@ export function LabelsTab() {
       )}
       <div className="form-actions">
         <button type="button" className="btn btn-primary" disabled={total === 0} onClick={() => void print()}>{t('lbl.print', { count: num(total) })}</button>
+      </div>
+    </div>
+  );
+}
+
+/** Browse every item by category and search, tick any number of sizes/colors, and add them at once. */
+function BrowseItems({ onAdd, onClose }: { onAdd(rows: StockRow[]): void; onClose(): void }) {
+  const { t, run, language, num, money } = useApp();
+  const [cats, setCats] = useState<Category[]>([]);
+  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [search, setSearch] = useState('');
+  const [rows, setRows] = useState<StockRow[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [ticked, setTicked] = useState<Map<number, StockRow>>(new Map());
+
+  useEffect(() => {
+    run('inv.categories', {}, { quiet: true }).then(setCats, () => setCats([]));
+  }, [run]);
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      run('inv.stock', { categoryId, search: search.trim(), limit: 500 }, { quiet: true }).then((r) => { setRows(r.rows); setTotal(r.total); }, () => setRows([]));
+    }, 200);
+    return () => window.clearTimeout(id);
+  }, [run, categoryId, search]);
+
+  const toggle = (r: StockRow) =>
+    setTicked((m) => {
+      const n = new Map(m);
+      if (n.has(r.variantId)) n.delete(r.variantId);
+      else n.set(r.variantId, r);
+      return n;
+    });
+  const allTicked = !!rows?.length && rows.every((r) => ticked.has(r.variantId));
+  const tickAll = () =>
+    setTicked((m) => {
+      const n = new Map(m);
+      for (const r of rows ?? []) {
+        if (allTicked) n.delete(r.variantId);
+        else n.set(r.variantId, r);
+      }
+      return n;
+    });
+  const catName = (c: Category) => (language === 'ar' ? c.nameAr || c.nameEn : c.nameEn || c.nameAr);
+
+  return (
+    <div className="browse">
+      <div className="browse-head">
+        <select className="input" value={categoryId ?? ''} onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : null)} aria-label={t('inv.category')}>
+          <option value="">{t('lbl.allCategories')}</option>
+          {cats.map((c) => <option key={c.id} value={c.id}>{c.parentId ? '— ' : ''}{catName(c)}</option>)}
+        </select>
+        <input className="input" type="search" value={search} placeholder={t('inv.search')} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      {!rows ? (
+        <p className="muted">{t('common.loading')}</p>
+      ) : rows.length === 0 ? (
+        <p className="muted empty">{t('inv.noItems')}</p>
+      ) : (
+        <div className="browse-list">
+          <table className="table table-compact">
+            <thead>
+              <tr>
+                <th className="tick"><input type="checkbox" checked={allTicked} onChange={tickAll} aria-label={t('lbl.tickAll')} /></th>
+                <th>{t('inv.item')}</th><th>{t('inv.size')} · {t('inv.color')}</th><th>{t('inv.barcode')}</th><th className="num">{t('inv.price')}</th><th className="num">{t('inv.qty')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.variantId} className={ticked.has(r.variantId) ? 'row-on' : ''} onClick={() => toggle(r)}>
+                  <td className="tick"><input type="checkbox" checked={ticked.has(r.variantId)} onChange={() => toggle(r)} onClick={(e) => e.stopPropagation()} aria-label={localName(r, language)} /></td>
+                  <td className="strong">{localName(r, language)}</td>
+                  <td>{variantLabel(r) || '—'}</td>
+                  <td className="mono muted">{r.barcode}</td>
+                  <td className="num">{money(r.priceFils)}</td>
+                  <td className="num">{num(r.qtyOnHand)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {total > rows.length && <p className="muted small">{t('lbl.more', { n: num(total - rows.length) })}</p>}
+        </div>
+      )}
+      <div className="form-actions">
+        <button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button>
+        <button type="button" className="btn btn-primary" disabled={ticked.size === 0} onClick={() => onAdd([...ticked.values()])}>{t('lbl.addTicked', { n: num(ticked.size) })}</button>
       </div>
     </div>
   );

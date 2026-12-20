@@ -6,7 +6,7 @@ import { StoreTab } from './StoreTab.tsx';
 import { AppearanceTab } from './AppearanceTab.tsx';
 import { UsersTab } from './UsersTab.tsx';
 import { PermissionsTab } from './PermissionsTab.tsx';
-import { SpecialCodesTab } from './SpecialCodesTab.tsx';
+import { SummaryAccountTab } from './SummaryAccountTab.tsx';
 import { SecurityTab } from './SecurityTab.tsx';
 import { ActivityTab } from './ActivityTab.tsx';
 import { SalesTab } from './SalesTab.tsx';
@@ -25,7 +25,7 @@ const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] }[] = [
   { id: 'appearance', label: 'settings.appearance', actions: ['settings.theme', 'settings.language'] },
   { id: 'users', label: 'settings.users', actions: ['user.manage'] },
   { id: 'permissions', label: 'settings.permissions', actions: ['permission.edit'] },
-  { id: 'special', label: 'settings.specialCodes', actions: ['special_codes.manage'] },
+  { id: 'special', label: 'sum.tab', actions: ['special_codes.manage'] },
   { id: 'security', label: 'settings.security', actions: ['settings.store'] },
   { id: 'backup', label: 'bk.title', actions: ['backup.run', 'backup.configure', 'backup.restore'] },
   { id: 'phone', label: 'rm.title', actions: ['remote.configure', 'remote.view'] },
@@ -73,7 +73,7 @@ export function Settings() {
           {current.id === 'appearance' && <AppearanceTab />}
           {current.id === 'users' && <UsersTab />}
           {current.id === 'permissions' && <PermissionsTab />}
-          {current.id === 'special' && <SpecialCodesTab />}
+          {current.id === 'special' && <SummaryAccountTab />}
           {current.id === 'security' && <SecurityTab />}
           {current.id === 'backup' && (
             <BackupTab

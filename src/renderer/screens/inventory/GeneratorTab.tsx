@@ -19,7 +19,7 @@ function labelRow(code: string, title: string, subtitle: string, priceFils: numb
   return {
     variantId: 0, productId: 0, categoryId: 0, nameEn: title, nameAr: title, type: '', brand: '',
     size: subtitle, color: '', barcode: code, costFils: null, priceFils: priceFils ?? 0,
-    qtyOnHand: 0, reorderLevel: 0, isActive: true,
+    qtyOnHand: 0, qtyOutside: 0, reorderLevel: 0, isActive: true,
   };
 }
 

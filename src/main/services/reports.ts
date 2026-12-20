@@ -1,6 +1,7 @@
 import type { Db } from '../db/db.ts';
 import { invalid } from './errors.ts';
 import { expenseTotals } from './expenses.ts';
+import type { SummaryViewData } from '../../shared/reports.ts';
 import { PAYMENT_METHODS, type PaymentMethod } from '../../shared/sales.ts';
 import {
   MAX_REPORT_DAYS,
@@ -262,13 +263,16 @@ export function salesReport(db: Db, rawRange: DateRange, access: ReportAccess, t
 }
 
 export function stockValueReport(db: Db): StockValueReport {
-  const rows = db.all<{ category_id: number | null; name_en: string | null; name_ar: string | null; icon: string | null; items: number; units: number; cost: number; retail: number; neg: number }>(
+  const rows = db.all<{ category_id: number | null; name_en: string | null; name_ar: string | null; icon: string | null; items: number; units: number; cost: number; retail: number; neg: number; o_units: number; o_cost: number; o_retail: number }>(
     `SELECT p.category_id, c.name_en, c.name_ar, c.icon_key AS icon,
             COUNT(DISTINCT p.id) AS items,
             SUM(MAX(v.qty_on_hand, 0)) AS units,
             SUM(MAX(v.qty_on_hand, 0) * v.cost_fils) AS cost,
             SUM(MAX(v.qty_on_hand, 0) * v.price_fils) AS retail,
-            SUM(v.qty_on_hand < 0) AS neg
+            SUM(v.qty_on_hand < 0) AS neg,
+            SUM(v.qty_outside) AS o_units,
+            SUM(v.qty_outside * v.cost_fils) AS o_cost,
+            SUM(v.qty_outside * v.price_fils) AS o_retail
        FROM product_variants v JOIN products p ON p.id = v.product_id
        LEFT JOIN categories c ON c.id = p.category_id
       WHERE p.is_active = 1 AND v.is_active = 1
@@ -284,13 +288,19 @@ export function stockValueReport(db: Db): StockValueReport {
     units: r.units ?? 0,
     costFils: r.cost ?? 0,
     retailFils: r.retail ?? 0,
+    outsideUnits: r.o_units ?? 0,
+    outsideCostFils: r.o_cost ?? 0,
+    outsideRetailFils: r.o_retail ?? 0,
   }));
   return {
     scaled: false,
     rows: out,
     totals: out.reduce(
-      (t, r) => ({ items: t.items + r.items, units: t.units + r.units, costFils: t.costFils + r.costFils, retailFils: t.retailFils + r.retailFils }),
-      { items: 0, units: 0, costFils: 0, retailFils: 0 },
+      (t, r) => ({
+        items: t.items + r.items, units: t.units + r.units, costFils: t.costFils + r.costFils, retailFils: t.retailFils + r.retailFils,
+        outsideUnits: t.outsideUnits + r.outsideUnits, outsideCostFils: t.outsideCostFils + r.outsideCostFils, outsideRetailFils: t.outsideRetailFils + r.outsideRetailFils,
+      }),
+      { items: 0, units: 0, costFils: 0, retailFils: 0, outsideUnits: 0, outsideCostFils: 0, outsideRetailFils: 0 },
     ),
     negativeCount: rows.reduce((a, r) => a + (r.neg ?? 0), 0),
   };
@@ -317,4 +327,29 @@ function scaleDeep(v: unknown, pct: number, key = ''): unknown {
 /** In privacy view the screen gets figures already scaled down, so the real ones never leave this process. */
 export function scaleForPrivacy<T extends { scaled: boolean }>(report: T, pct: number): T {
   return { ...(scaleDeep(report, pct) as T), scaled: true };
+}
+
+/**
+ * The hidden summary view: sales and expenses only, already reduced to `pct`% here so the real figures
+ * never reach the screen. No counts (they would give the real size away), items, cost or payroll.
+ */
+export function summaryView(db: Db, range: DateRange, pct: number, taxRateBp: number): SummaryViewData {
+  const report = salesReport(db, range, { profit: false, byRep: false }, taxRateBp);
+  const scale = (f: number) => Math.round((f * pct) / 100);
+  const expenses = expenseTotals(db, report.range.from, report.range.to, { withoutPayroll: true }).map((e) => ({
+    nameEn: e.name_en,
+    nameAr: e.name_ar,
+    icon: e.icon,
+    amountFils: scale(e.amount),
+  }));
+  return {
+    range: report.range,
+    granularity: report.granularity,
+    salesFils: scale(report.summary.salesFils),
+    refundsFils: scale(report.summary.refundsFils),
+    netFils: scale(report.summary.netFils),
+    expensesFils: expenses.reduce((a, e) => a + e.amountFils, 0),
+    series: report.series.map((p) => ({ key: p.key, netFils: scale(p.netFils) })),
+    expenses,
+  };
 }

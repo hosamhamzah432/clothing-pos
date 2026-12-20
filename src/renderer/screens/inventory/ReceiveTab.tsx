@@ -7,6 +7,7 @@ import { Icon } from '../../components/Icon.tsx';
 import { ItemPicker } from './ItemPicker.tsx';
 import { SupplierDialog } from './SuppliersTab.tsx';
 import { localName, variantLabel } from './names.ts';
+import type { LabelRequest } from './LabelsTab.tsx';
 
 interface Line {
   row: StockRow;
@@ -14,8 +15,9 @@ interface Line {
   unitCostFils: number | null;
 }
 
-export function ReceiveTab() {
-  const { t, run, language, money, toast } = useApp();
+export function ReceiveTab({ onPrintLabels }: { onPrintLabels?(req: LabelRequest): void }) {
+  const { t, run, language, money, toast, num } = useApp();
+  const [lastDelivery, setLastDelivery] = useState<LabelRequest | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [supplierId, setSupplierId] = useState<number | null>(null);
   const [reference, setReference] = useState('');
@@ -48,6 +50,7 @@ export function ReceiveTab() {
         lines: lines.map((l) => ({ variantId: l.row.variantId, qty: Number(l.qty) || 0, unitCostFils: l.unitCostFils ?? 0 })),
       });
       toast(t('rcv.saved'), 'success');
+      setLastDelivery(lines.filter((l) => Number(l.qty) > 0).map((l) => ({ row: l.row, copies: Number(l.qty) })));
       setLines([]);
       setReference('');
       setNotes('');
@@ -64,6 +67,14 @@ export function ReceiveTab() {
         <h2>{t('rcv.title')}</h2>
         <p className="muted measure">{t('rcv.help')}</p>
       </header>
+      {lastDelivery && lastDelivery.length > 0 && onPrintLabels && (
+        <div className="callout callout-row">
+          <Icon name="check" size={18} />
+          <div><p>{t('lbl.deliveryReady', { n: num(lastDelivery.reduce((a, l) => a + l.copies, 0)) })}</p></div>
+          <button type="button" className="btn btn-sm btn-primary" onClick={() => onPrintLabels(lastDelivery)}>{t('lbl.printThese')}</button>
+          <button type="button" className="icon-btn" aria-label={t('common.close')} onClick={() => setLastDelivery(null)}><Icon name="close" size={16} /></button>
+        </div>
+      )}
       <div className="grid-3">
         <Field label={t('inv.supplier')}>
           <div className="row-actions nowrap-row">

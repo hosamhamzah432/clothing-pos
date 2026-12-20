@@ -31,7 +31,7 @@ Data is stored in `%APPDATA%/Clothing POS/data/` (`pos.db` plus `assets/`).
 
 - [x] Phase 0 — architecture
 - [x] Phase 1 — foundation: setup, sign-in with codes, staff, roles and permission matrix,
-      approval codes, privacy-view and duress codes, activity log, English/Arabic, themes, logo
+      usernames + PINs, approvals by username + PIN, a hidden view-only summary account, activity log, English/Arabic, themes, logo
 - [x] Phase 2 — inventory: categories with 61 clothing icons, items with sizes and colors,
       in-store EAN-13 barcodes, receiving stock with average cost, stock adjustments and history,
       suppliers, CSV import/export, barcode label printing, barcode generation, stock counts (audits)
@@ -52,5 +52,5 @@ Data is stored in `%APPDATA%/Clothing POS/data/` (`pos.db` plus `assets/`).
   verified restore with a safety copy first
 - [x] Phase 8 — phone access: the till serves a phone page over HTTPS (self-signed certificate) on the
   shop network; phones pair once with a QR code, then sign in with their own code; read-only (today,
-  reports, checks, stock); privacy view and duress show reduced figures
+  reports, checks, stock); the summary account sees reduced sales and expenses only
 - [ ] Phase 9 — polish & installer

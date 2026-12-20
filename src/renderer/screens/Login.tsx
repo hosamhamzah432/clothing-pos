@@ -57,9 +57,10 @@ export function Login() {
           </div>
           <p className="form-error login-error" role="alert">{error ?? ' '}</p>
           <CodePad
+            allowText
             submitLabel={t('login.signIn')}
-            onSubmit={async (code) => {
-              const r = await callRaw('auth.login', { code });
+            onSubmit={async (username, code) => {
+              const r = await callRaw('auth.login', { username, code });
               if (r.ok) {
                 setError(null);
                 setStatus(r.data);

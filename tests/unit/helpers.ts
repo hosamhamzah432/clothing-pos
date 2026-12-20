@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { wrapDb, type Db, type RawDatabase } from '../../src/main/db/db.ts';
 import { migrate } from '../../src/main/db/migrations.ts';
 import { Api, type Platform } from '../../src/main/api.ts';
+import type { ActionKey } from '../../src/shared/permissions.ts';
 import type { BackupHost } from '../../src/main/backup/manager.ts';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -110,4 +111,28 @@ export async function ok<T>(p: Promise<{ ok: true; data: T } | { ok: false; erro
   const r = await p;
   if (!r.ok) throw new Error(`${r.error.code}: ${r.error.message}`);
   return r.data;
+}
+
+/**
+ * Before the stock room became the owner's alone, managers and reps had these levels. Tests about
+ * approvals and cost prices inside the stock room give them back (signed in as the owner).
+ */
+export async function oldStockLevels(api: Api): Promise<void> {
+  const call = async <M extends Parameters<Api['call']>[0]>(m: M, a: Parameters<Api['call']>[1]) => {
+    const r = await api.call(m, a as never);
+    if (!r.ok) throw new Error(r.error.message);
+    return r.data as never;
+  };
+  const roles = (await call('roles.list', {})) as { id: number; key: string | null }[];
+  const manager = roles.find((r) => r.key === 'manager')!.id;
+  const rep = roles.find((r) => r.key === 'sales_rep')!.id;
+  const levels: [number, ActionKey, 'allowed' | 'approval'][] = [
+    [manager, 'inventory.view', 'allowed'], [manager, 'category.manage', 'allowed'], [manager, 'product.create', 'allowed'],
+    [manager, 'product.edit', 'allowed'], [manager, 'product.edit_price', 'allowed'], [manager, 'product.edit_cost', 'approval'],
+    [manager, 'product.delete', 'approval'], [manager, 'stock.receive', 'allowed'], [manager, 'stock.adjust', 'approval'],
+    [manager, 'stock.count_start', 'allowed'], [manager, 'stock.count_apply', 'approval'], [manager, 'inventory.export', 'allowed'],
+    [manager, 'inventory.import', 'approval'],
+    [rep, 'inventory.view', 'allowed'], [rep, 'product.create', 'approval'], [rep, 'stock.receive', 'approval'],
+  ];
+  for (const [roleId, action, level] of levels) await call('roles.setLevel', { roleId, action, level });
 }

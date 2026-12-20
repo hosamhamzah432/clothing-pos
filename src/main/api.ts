@@ -9,7 +9,7 @@ import { getSettings, updateSettings } from './services/settings.ts';
 import { isSetupNeeded, runSetup } from './services/setup.ts';
 import { changeUserCode, createUser, listUsers, updateUser } from './services/users.ts';
 import { createRole, deleteRole, listRoles, renameRole, setLevel } from './services/roles.ts';
-import { listSpecialCodes, privacyPct, removeSpecialCode, saveSpecialCode } from './services/specialCodes.ts';
+import { privacyPct, saveSummaryAccount, summaryStatus } from './services/summary.ts';
 import { audit, listAudit } from './services/audit.ts';
 import {
   deleteSizePreset,
@@ -27,7 +27,8 @@ import {
   setCategoryActive,
   setProductActive,
 } from './services/catalog.ts';
-import { adjustStock, listMovements, receiveStock } from './services/stock.ts';
+import { addToStorage, adjustStock, bringIntoStore, listMovements, receiveStock, setStorageQty } from './services/stock.ts';
+import { addPayroll, deletePayroll, listPayroll, payrollPeople } from './services/payroll.ts';
 import { nextInternalBarcode } from './services/barcodes.ts';
 import { applyCount, cancelCount, getCount, listCounts, scanCount, setCounted, startCount } from './services/counts.ts';
 import { closeShift, currentShift, listShifts, openShift, recordCashMovement, requireOpenShift, shiftReport } from './services/shifts.ts';
@@ -51,7 +52,7 @@ import { randomUUID } from 'node:crypto';
 import { scopeKey } from '../shared/sales.ts';
 import { buildReceiptHtml, type PrintSettings, type ReceiptDoc } from '../shared/receipt.ts';
 import { applyImport, exportItemsCsv, importChanges, previewImport } from './services/importExport.ts';
-import { checkRange, salesReport, scaleForPrivacy, stockValueReport } from './services/reports.ts';
+import { checkRange, salesReport, scaleForPrivacy, stockValueReport, summaryView } from './services/reports.ts';
 import { checksReport, reviewFlag } from './services/checks.ts';
 import { BackupManager, type BackupHost } from './backup/manager.ts';
 import type { RemoteServer } from './remote/server.ts';
@@ -88,7 +89,7 @@ export interface Platform {
   printers(): Promise<{ name: string; isDefault: boolean }[]>;
   printReceipt(html: string, settings: PrintSettings, opts: { openDrawer: boolean }): Promise<void>;
   openDrawer(settings: PrintSettings): Promise<void>;
-  savePdf(html: string, paperWidthMm: 80 | 58, fileName: string): Promise<string | null>;
+  savePdf(html: string, paperWidthMm: number, fileName: string): Promise<string | null>;
   /** A4 report as PDF, through a Save dialog. */
   saveReportPdf(html: string, fileName: string): Promise<string | null>;
   /** Any other file, through a Save dialog. */
@@ -152,7 +153,7 @@ export class Api {
       'auth.login': (a) => {
         if (isSetupNeeded(db_)) throw new AppError('conflict', 'Finish setting up the store first.');
         if (this.session) this.auth.logout(this.session);
-        this.session = this.auth.login(String(a.code ?? ''));
+        this.session = this.auth.login(String(a.username ?? ''), String(a.code ?? ''));
         this.lastActivity = this.now();
         return this.status();
       },
@@ -249,19 +250,19 @@ export class Api {
         return listRoles(db_);
       },
 
-      'special.list': (a) => {
+      'summary.status': (a) => {
         this.guard('special_codes.manage', a.approvalCode);
-        return listSpecialCodes(db_);
+        return summaryStatus(db_);
       },
-      'special.save': (a) => {
+      'summary.save': (a) => {
         const actor = this.guard('special_codes.manage', a.approvalCode);
-        saveSpecialCode(db_, actor, a.kind, { code: a.code || null, enabled: Boolean(a.enabled), config: a.config });
-        return listSpecialCodes(db_);
+        saveSummaryAccount(db_, actor, { username: a.username, password: a.password ?? null, enabled: a.enabled });
+        return summaryStatus(db_);
       },
-      'special.remove': (a) => {
-        const actor = this.guard('special_codes.manage', a.approvalCode);
-        removeSpecialCode(db_, actor, a.kind);
-        return listSpecialCodes(db_);
+      'summary.view': (a) => {
+        const s = this.requireSession();
+        if (s.mode !== 'privacy') throw new AppError('denied', 'You don’t have access to this.');
+        return summaryView(db_, checkRange(a.range), privacyPct(db_), getSettings(db_).sales.taxRateBp);
       },
 
       'audit.list': (a) => {
@@ -314,10 +315,12 @@ export class Api {
         return listSizePresets(db_);
       },
       'inv.stock': (a) => {
+        this.stockAccess();
         const canSeeCost = this.canSeeCost();
         return { ...listStock(db_, a, canSeeCost), canSeeCost };
       },
       'inv.product': (a) => {
+        this.guard('inventory.view');
         const canSeeCost = this.canSeeCost();
         const product = getProduct(db_, Number(a.id), canSeeCost);
         if (!product) throw new AppError('not_found', 'Item not found.');
@@ -357,8 +360,43 @@ export class Api {
         return { qtyOnHand: adjustStock(db_, actor, a) };
       },
       'inv.movements': (a) => {
-        this.requireSession();
+        this.guard('inventory.view');
         return listMovements(db_, Number(a.variantId));
+      },
+      'storage.add': (a) => {
+        const actor = this.guard('storage.manage', a.approvalCode);
+        addToStorage(db_, actor, a.lines, { useCurrentCost: !this.canSeeCost(), note: a.note });
+        return { ok: true as const };
+      },
+      'storage.bringIn': (a) => {
+        const actor = this.guard('storage.manage', a.approvalCode);
+        bringIntoStore(db_, actor, a.lines, a.note);
+        return { ok: true as const };
+      },
+      'storage.setQty': (a) => {
+        const actor = this.guard('storage.manage', a.approvalCode);
+        return { qtyOutside: setStorageQty(db_, actor, Number(a.variantId), Math.trunc(Number(a.qty)), String(a.note ?? '')) };
+      },
+
+      'payroll.people': () => {
+        this.guard('payroll.manage');
+        return payrollPeople(db_);
+      },
+      'payroll.list': (a) => {
+        this.guard('payroll.manage');
+        return listPayroll(db_, a.period ?? null);
+      },
+      'payroll.add': (a) => {
+        const actor = this.guard('payroll.manage');
+        let full = actor;
+        // Cash taken from the till is a pay-out from the drawer, like any expense paid from the till.
+        if (a.entry?.method === 'till') full = { ...actor, ...this.approverOfMerged(actor, 'cash.pay_out', a.approvalCode) };
+        return addPayroll(db_, full, a.entry, dayOf(new Date(this.now())));
+      },
+      'payroll.delete': (a) => {
+        const actor = this.guard('payroll.manage');
+        deletePayroll(db_, actor, Number(a.id), String(a.reason ?? ''));
+        return { ok: true as const };
       },
       'inv.exportCsv': (a) => {
         this.guard('inventory.export', a.approvalCode);
@@ -432,7 +470,7 @@ export class Api {
         recordCashMovement(db_, actor, a.kind, Number(a.amountFils) || 0, a.reason);
         // Cash going in or out of the drawer opens it, when a printer with a drawer is set up.
         const ps = this.printSettings();
-        if (ps.transport !== 'none') await this.platform.openDrawer(ps).catch(() => undefined);
+        if (ps.transport !== 'none' || ps.drawerPort) await this.platform.openDrawer(ps).catch(() => undefined);
         return { ok: true as const };
       },
       'shift.report': (a) => {
@@ -562,6 +600,11 @@ export class Api {
         this.anyOf(['hardware.configure', 'hardware.test_print']);
         return this.platform.printers();
       },
+      'print.testDrawer': async (a) => {
+        this.guard('hardware.test_print', a.approvalCode);
+        await this.platform.openDrawer(this.printSettings());
+        return { ok: true as const };
+      },
       'print.test': async (a) => {
         this.guard('hardware.test_print', a.approvalCode);
         await this.print({ kind: 'test' }, false);
@@ -580,7 +623,9 @@ export class Api {
           `SELECT status, EXISTS (SELECT 1 FROM payments p WHERE p.sale_id = sales.id AND p.method = 'cash') AS has_cash FROM sales WHERE id = ?`,
           saleId,
         )!;
-        const drawer = first && sale.has_cash === 1 && settings.printer.openDrawerOnCash && sale.status === 'completed';
+        // The drawer opens once, when the sale is finished: on every sale or only when cash was paid (Settings > Printer).
+        const mode = settings.printer.drawerMode;
+        const drawer = first && sale.status === 'completed' && (mode === 'every' || (mode === 'cash' && sale.has_cash === 1));
         db_.run('UPDATE sales SET print_count = print_count + 1 WHERE id = ?', saleId);
         if (!a.receipt) {
           if (drawer) await this.platform.openDrawer(this.printSettings());
@@ -628,6 +673,7 @@ export class Api {
           stock: sessionLevel(db_, s, 'report.view_inventory_value'),
           export: sessionLevel(db_, s, 'report.export'),
           checks: hidesFigures(s) ? 'denied' : sessionLevel(db_, s, 'report.view_discrepancies'),
+          items: sessionLevel(db_, s, 'inventory.view'),
         };
       },
       'report.sales': (a) => this.buildSalesReport(a.range, a.approvalCode),
@@ -702,7 +748,7 @@ export class Api {
       },
       'remote.pair': (a) => {
         const actor = this.guard('remote.configure', a.approvalCode);
-        return this.remote().pair(actor);
+        return this.remote().pair(actor, typeof a.address === 'string' ? a.address : null);
       },
       'remote.revoke': (a) => {
         const actor = this.guard('remote.configure', a.approvalCode);
@@ -1013,6 +1059,13 @@ export class Api {
     return s;
   }
 
+  /** The item list: the stock room (owner by default), or label printing, which browses items to print. */
+  private stockAccess(): Session {
+    const s = this.requireSession();
+    if (sessionLevel(this.db, s, 'inventory.view') === 'allowed' || sessionLevel(this.db, s, 'barcode.print_labels') === 'allowed') return s;
+    return this.anyOf(['inventory.view']);
+  }
+
   /** Cost prices are shown to people who can change them or see profit; never in privacy view. */
   private canSeeCost(): boolean {
     const s = this.requireSession();
@@ -1035,6 +1088,10 @@ export class Api {
   async call<M extends ApiMethod>(method: M, args: ApiArgs<M>): Promise<ApiResult<ApiReturn<M>>> {
     const handler = this.handlers[method] as Handler<M> | undefined;
     if (!handler) return { ok: false, error: { code: 'not_found', message: `Unknown request: ${String(method)}` } };
+    // The summary view reaches nothing but its own screen.
+    if (this.session?.mode === 'privacy' && !SUMMARY_METHODS.has(method)) {
+      return { ok: false, error: { code: 'denied', message: 'You don’t have access to this.' } };
+    }
     try {
       const data = await handler((args ?? {}) as ApiArgs<M>);
       return { ok: true, data };
@@ -1045,6 +1102,9 @@ export class Api {
     }
   }
 }
+
+/** All the hidden summary account may call. */
+const SUMMARY_METHODS: ReadonlySet<string> = new Set(['app.status', 'auth.login', 'auth.logout', 'session.touch', 'summary.view', 'access.levels']);
 
 /** Items for the till's product grid, grouped by item with their sizes and colors. */
 function posProducts(db: Db, categoryId: number | null, search: string): PosProduct[] {

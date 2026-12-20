@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ok, setupStore } from './helpers.ts';
+import { ok, oldStockLevels, setupStore } from './helpers.ts';
 
 async function store() {
   const s = await setupStore();
   const { api } = s;
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   const cats = await ok(api.call('inv.saveCategory', { id: null, parentId: null, nameEn: 'Jeans', nameAr: 'جينز', iconKey: 'jeans', color: '#1F2A4D', sortOrder: 0 }));
   const cats2 = await ok(api.call('inv.saveCategory', { id: null, parentId: null, nameEn: 'Shoes', nameAr: 'أحذية', iconKey: 'shoes', color: '#4E5D23', sortOrder: 1 }));
   const jeansId = cats[0].id;
@@ -18,6 +18,7 @@ async function store() {
   const roles = await ok(api.call('roles.list', {}));
   await ok(api.call('users.create', { name: 'Lina', roleId: roles.find((r) => r.key === 'manager')!.id, language: 'en', commissionBp: 0, code: '7777' }));
   await ok(api.call('users.create', { name: 'Omar', roleId: roles.find((r) => r.key === 'sales_rep')!.id, language: 'en', commissionBp: 0, code: '5555' }));
+  await oldStockLevels(api);
   return { ...s, jeansId, shoesId };
 }
 
@@ -92,40 +93,40 @@ test('blind counters do not see the differences of a count in progress in the li
   const { id } = await ok(api.call('count.start', { scope: 'full', categoryId: null, note: '' }));
   await ok(api.call('count.set', { id, variantId: 1, qty: 0 }));
   assert.equal((await ok(api.call('count.list', undefined)))[0].missingUnits, 5);
-  await ok(api.call('auth.login', { code: '7777' }));
+  await ok(api.call('auth.login', { username: 'lina', code: '7777' }));
   const list = await ok(api.call('count.list', undefined));
   assert.deepEqual([list[0].missingUnits, list[0].extraUnits, list[0].differences, list[0].varianceCostFils], [0, 0, 0, null]);
 });
 
 test('managers count blind; applying needs approval; reps and privacy view have no access', async () => {
   const { api } = await store();
-  await ok(api.call('auth.login', { code: '7777' }));
+  await ok(api.call('auth.login', { username: 'lina', code: '7777' }));
   const { id } = await ok(api.call('count.start', { scope: 'full', categoryId: null, note: '' }));
   await ok(api.call('count.scan', { id, barcode: '1111111111116' }));
   const view = await ok(api.call('count.get', { id, filter: 'differences' }));
   assert.equal(view.canApply, true, 'apply is "needs approval" for managers, which still shows expected quantities');
   const apply = await api.call('count.apply', { id, uncountedAsZero: false });
   assert.equal(!apply.ok && apply.error.code, 'approval_required');
-  await ok(api.call('count.apply', { id, uncountedAsZero: false, approvalCode: '1234' }));
+  await ok(api.call('count.apply', { id, uncountedAsZero: false, approvalCode: 'hosam:1234' }));
 
-  await ok(api.call('auth.login', { code: '5555' }));
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
   const rep = await api.call('count.list', undefined);
   assert.equal(!rep.ok && rep.error.code, 'denied');
 
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   const roles = await ok(api.call('roles.list', {}));
   const manager = roles.find((r) => r.key === 'manager')!;
   await ok(api.call('roles.setLevel', { roleId: manager.id, action: 'stock.count_apply', level: 'denied' }));
   const { id: id2 } = await ok(api.call('count.start', { scope: 'full', categoryId: null, note: '' }));
-  await ok(api.call('auth.login', { code: '7777' }));
+  await ok(api.call('auth.login', { username: 'lina', code: '7777' }));
   const blind = await ok(api.call('count.get', { id: id2, filter: 'differences' }));
   assert.equal(blind.canApply, false);
   assert.ok(blind.lines.every((l) => l.expectedQty === null && l.varianceQty === null), 'blind count hides expected quantities');
   assert.equal(blind.lines.length, 3, 'the differences filter is ignored in a blind count');
 
-  await ok(api.call('auth.login', { code: '1234' }));
-  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
-  await ok(api.call('auth.login', { code: '2468' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
+  await ok(api.call('summary.save', { password: 'summary-pass-1' }));
+  await ok(api.call('auth.login', { username: 'hae004', code: 'summary-pass-1' }));
   const privacy = await api.call('count.list', undefined);
   assert.equal(!privacy.ok && privacy.error.code, 'denied');
 });

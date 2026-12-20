@@ -177,6 +177,30 @@ export function stockTables(rep: StockValueReport, ctx: DocContext): Table[] {
       total: [t('rpt.total'), { int: rep.totals.items }, { int: rep.totals.units }, { money: rep.totals.costFils }, { money: rep.totals.retailFils }],
       widths: [26, 10, 10, 16, 16],
     },
+    // The outside storage is listed on its own, then the shop and storage together.
+    ...(rep.totals.outsideUnits > 0
+      ? [
+          {
+            title: t('st.title'),
+            columns: [t('rpt.category'), t('rpt.units'), t('rpt.costValue'), t('rpt.retailValue')],
+            numeric: [false, true, true, true],
+            rows: rep.rows.filter((r) => r.outsideUnits > 0).map((r) => [categoryName(r, ctx), { int: r.outsideUnits }, { money: r.outsideCostFils }, { money: r.outsideRetailFils }] as TableCell[]),
+            total: [t('rpt.total'), { int: rep.totals.outsideUnits }, { money: rep.totals.outsideCostFils }, { money: rep.totals.outsideRetailFils }] as TableCell[],
+            widths: [26, 10, 16, 16],
+          },
+          {
+            title: t('st.valueAll'),
+            columns: [t('st.where'), t('rpt.units'), t('rpt.costValue'), t('rpt.retailValue')],
+            numeric: [false, true, true, true],
+            rows: [
+              [t('st.store'), { int: rep.totals.units }, { money: rep.totals.costFils }, { money: rep.totals.retailFils }],
+              [t('st.outside'), { int: rep.totals.outsideUnits }, { money: rep.totals.outsideCostFils }, { money: rep.totals.outsideRetailFils }],
+            ] as TableCell[][],
+            total: [t('rpt.total'), { int: rep.totals.units + rep.totals.outsideUnits }, { money: rep.totals.costFils + rep.totals.outsideCostFils }, { money: rep.totals.retailFils + rep.totals.outsideRetailFils }] as TableCell[],
+            widths: [26, 10, 16, 16],
+          },
+        ]
+      : []),
   ];
 }
 

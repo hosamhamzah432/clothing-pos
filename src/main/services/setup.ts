@@ -18,6 +18,7 @@ export interface SetupInput {
   language: Language;
   adminName: string;
   adminCode: string;
+  adminUsername?: string;
 }
 
 const BUILTIN_ROLES = [
@@ -47,6 +48,7 @@ export function runSetup(db: Db, input: SetupInput): void {
     const adminRole = db.get<{ id: number }>("SELECT id FROM roles WHERE key = 'admin'")!;
     const adminId = createUser(db, SYSTEM_ACTOR, {
       name: input.adminName,
+      username: input.adminUsername,
       roleId: adminRole.id,
       language: input.language,
       commissionBp: 0,

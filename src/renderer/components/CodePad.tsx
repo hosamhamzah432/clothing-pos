@@ -1,61 +1,107 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp } from '../AppContext.tsx';
 import { Icon } from './Icon.tsx';
 
 interface Props {
-  onSubmit(code: string): Promise<void> | void;
+  /** Called with the username and the PIN (or the summary account's password). */
+  onSubmit(username: string, code: string): Promise<void> | void;
   submitLabel: string;
   disabled?: boolean;
-  /** Listen to the physical keyboard too (only one keypad on screen should). */
-  captureKeyboard?: boolean;
+  /** Letters may be typed in the secret too (the sign-in screen, for the summary account's password). */
+  allowText?: boolean;
+  /** Put the cursor in the username box when shown (default). */
+  autoFocus?: boolean;
 }
 
-const MAX = 8;
+const MAX = 100;
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
+const western = (s: string) => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
 
-/** Number pad for codes. Shows dots, never digits. Works with touch, mouse and keyboard. */
-export function CodePad({ onSubmit, submitLabel, disabled, captureKeyboard = true }: Props) {
+/**
+ * Username and PIN. The PIN is never shown; it can be typed on the keyboard or tapped on the pad.
+ * Used to sign in, to approve something and to credit a sale to a sales rep.
+ */
+export function CodePad({ onSubmit, submitLabel, disabled, allowText = false, autoFocus = true }: Props) {
   const { t, num } = useApp();
+  const [username, setUsername] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
+  const userRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
 
-  const press = useCallback((d: string) => setCode((c) => (c.length < MAX ? c + d : c)), []);
+  useEffect(() => {
+    if (autoFocus) userRef.current?.focus();
+  }, [autoFocus]);
+
+  const clean = useCallback((v: string) => {
+    const w = western(v);
+    return (allowText ? w : w.replace(/\D/g, '')).slice(0, allowText ? MAX : 8);
+  }, [allowText]);
+  const press = useCallback((d: string) => {
+    setCode((c) => clean(c + d));
+    codeRef.current?.focus();
+  }, [clean]);
   const back = useCallback(() => setCode((c) => c.slice(0, -1)), []);
 
+  const ready = username.trim().length > 0 && code.length >= 4 && !busy && !disabled;
   const submit = useCallback(async () => {
-    if (code.length < 4 || busy || disabled) return;
+    if (!ready) {
+      if (!username.trim()) userRef.current?.focus();
+      else codeRef.current?.focus();
+      return;
+    }
     setBusy(true);
     try {
-      await onSubmit(code);
+      await onSubmit(username.trim(), code);
     } finally {
       setCode('');
       setBusy(false);
+      codeRef.current?.focus();
     }
-  }, [code, busy, disabled, onSubmit]);
-
-  useEffect(() => {
-    if (!captureKeyboard) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      const western = e.key.replace(/[٠-٩]/, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
-      if (/^\d$/.test(western)) press(western);
-      else if (e.key === 'Backspace') back();
-      else if (e.key === 'Escape') setCode('');
-      else if (e.key === 'Enter') void submit();
-      else return;
-      e.preventDefault();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [captureKeyboard, press, back, submit]);
+  }, [ready, username, code, onSubmit]);
 
   return (
-    <div className="codepad" aria-disabled={disabled || busy}>
-      <div className="codepad-dots" aria-label={t('login.enterCode')} aria-live="polite">
-        {Array.from({ length: Math.max(4, code.length) }, (_, i) => (
-          <span key={i} className={i < code.length ? 'dot filled' : 'dot'} />
-        ))}
-      </div>
+    <form
+      className="codepad"
+      aria-disabled={disabled || busy}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <label className="field">
+        <span className="field-label">{t('login.username')}</span>
+        <input
+          ref={userRef}
+          className="input"
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          dir="auto"
+          value={username}
+          disabled={disabled || busy}
+          onChange={(e) => setUsername(e.target.value.replace(/\s/g, '').slice(0, 30))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && username.trim()) {
+              e.preventDefault();
+              codeRef.current?.focus();
+            }
+          }}
+        />
+      </label>
+      <label className="field">
+        <span className="field-label">{t('login.pin')}</span>
+        <input
+          ref={codeRef}
+          className="input input-code"
+          type="password"
+          inputMode={allowText ? 'text' : 'numeric'}
+          autoComplete="off"
+          value={code}
+          disabled={disabled || busy}
+          onChange={(e) => setCode(clean(e.target.value))}
+        />
+      </label>
       <div className="codepad-keys">
         {KEYS.map((k) => (
           <button key={k} type="button" className="key" onClick={() => press(k)} disabled={disabled || busy}>
@@ -72,9 +118,9 @@ export function CodePad({ onSubmit, submitLabel, disabled, captureKeyboard = tru
           <Icon name="backspace" />
         </button>
       </div>
-      <button type="button" className="btn btn-primary btn-xl" onClick={() => void submit()} disabled={code.length < 4 || busy || disabled}>
+      <button type="submit" className="btn btn-primary btn-xl" disabled={!ready}>
         {submitLabel}
       </button>
-    </div>
+    </form>
   );
 }

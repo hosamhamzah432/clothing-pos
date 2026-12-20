@@ -16,7 +16,7 @@ async function shop(opts: { folder?: string | null; file?: string | null } = {})
   const db = memoryDb();
   const api = new Api(db, platform, { now: () => clock });
   await ok(api.call('setup.run', SETUP));
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   const cats = await ok(api.call('inv.saveCategory', { id: null, parentId: null, nameEn: 'Shirts', nameAr: 'قمصان', iconKey: 'shirt', color: '#23408E', sortOrder: 0 }));
   await ok(api.call('inv.saveProduct', { id: null, product: { categoryId: cats[0].id, nameEn: 'Oxford shirt', nameAr: 'قميص', type: '', brand: '', supplierId: null, notes: '',
     variants: [{ id: null, size: 'M', color: 'Blue', barcode: '1000000000009', costFils: 7000, priceFils: 16000, reorderLevel: 0, openingQty: 4 }] } }));
@@ -142,7 +142,7 @@ test('automatic backups: once a day, at shift close, never before setup', async 
   assert.equal(a.api.autoBackup(), false, 'not again an hour later');
   a.tick(21 * 3600_000);
   assert.equal(a.api.autoBackup(), true);
-  await ok(a.api.call('auth.login', { code: '1234' }));
+  await ok(a.api.call('auth.login', { username: 'hosam', code: '1234' }));
   await ok(a.api.call('shift.open', { openingCashFils: 0 }));
   await ok(a.api.call('shift.close', { countedCashFils: 0, note: '' }));
   assert.equal(listBackups(a.host.backupsDir)[0].manifest.reason, 'shift_close');
@@ -156,21 +156,16 @@ test('who may back up and restore', async () => {
   const roles = await ok(a.api.call('roles.list', {}));
   await ok(a.api.call('users.create', { name: 'Omar', roleId: roles.find((r) => r.key === 'sales_rep')!.id, language: 'ar', commissionBp: 0, code: '5555' }));
   await ok(a.api.call('users.create', { name: 'Lina', roleId: roles.find((r) => r.key === 'manager')!.id, language: 'en', commissionBp: 0, code: '7777' }));
-  await ok(a.api.call('special.save', { kind: 'duress', code: '9111', enabled: true }));
   const r = await ok(a.api.call('backup.run', {}));
 
-  await ok(a.api.call('auth.login', { code: '7777' }));
+  await ok(a.api.call('auth.login', { username: 'lina', code: '7777' }));
   await ok(a.api.call('backup.run', {}));
   const mgrRestore = await a.api.call('backup.restore', { source: { where: 'local', name: r.local!.name } });
   assert.ok(!mgrRestore.ok, 'restoring is the owner’s decision');
 
-  await ok(a.api.call('auth.login', { code: '5555' }));
+  await ok(a.api.call('auth.login', { username: 'omar', code: '5555' }));
   const rep = await a.api.call('backup.status', undefined);
   assert.equal(!rep.ok && rep.error.code, 'denied');
-
-  await ok(a.api.call('auth.login', { code: '9111' }));
-  const duress = await a.api.call('backup.run', {});
-  assert.ok(!duress.ok, 'nothing can be taken away under duress');
   assert.equal(a.host.restored.length, 0);
 });
 
@@ -180,12 +175,12 @@ test('a clock that was once wrong can’t make new backups delete themselves or 
   a.tick(4 * 365 * 86_400_000); // the PC thinks it's 2030
   for (let i = 0; i < 3; i++) {
     a.tick(1000);
-    await ok(a.api.call('auth.login', { code: '1234' }));
+    await ok(a.api.call('auth.login', { username: 'hosam', code: '1234' }));
     await ok(a.api.call('backup.run', {}));
   }
   a.tick(-4 * 365 * 86_400_000 - 5000); // the time is corrected
   assert.equal(a.api.autoBackup(), true, 'a last backup "in the future" doesn’t stop automatic ones');
-  await ok(a.api.call('auth.login', { code: '1234' }));
+  await ok(a.api.call('auth.login', { username: 'hosam', code: '1234' }));
   const r = await ok(a.api.call('backup.run', {}));
   assert.ok(r.local, 'the new backup is kept');
   assert.ok(fs.existsSync(path.join(a.host.backupsDir, r.local!.name)));
@@ -228,7 +223,7 @@ test('if this computer can’t save, the drive still gets the backup', async () 
   fs.mkdirSync(same.host.backupsDir, { recursive: true });
   const p2 = { ...same.platform, chooseFolder: async () => same.host.backupsDir + path.sep };
   const api2 = new Api(same.db, p2);
-  await ok(api2.call('auth.login', { code: '1234' }));
+  await ok(api2.call('auth.login', { username: 'hosam', code: '1234' }));
   const r2 = await api2.call('backup.chooseFolder', {});
   assert.equal(!r2.ok && r2.error.code, 'invalid_input', 'the drive can’t be the same folder');
 });

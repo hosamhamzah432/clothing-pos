@@ -2,8 +2,8 @@ import type { Db } from '../db/db.ts';
 import { NOW_SQL } from '../db/db.ts';
 import type { Language, Session, SessionMode } from '../../shared/types.ts';
 import type { ActionKey } from '../../shared/permissions.ts';
-import { codeLookup, hashCode, isValidCode, verifyCode } from '../security/codes.ts';
-import { installSecret } from './settings.ts';
+import { hashCode, isValidCode, verifyCode } from '../security/codes.ts';
+import { getSummaryAccount, isSummaryLogin, normUsername } from './summary.ts';
 import { AppError, invalid } from './errors.ts';
 import { addAlert, audit } from './audit.ts';
 import { roleLevel } from './roles.ts';
@@ -78,21 +78,6 @@ export class Auth {
     throw new AppError(kind === 'login' ? 'invalid_code' : 'approval_invalid', 'That code is not right.');
   }
 
-  private findUser(code: string): UserAuthRow | undefined {
-    const lookup = codeLookup(installSecret(this.db), code);
-    const u = this.db.get<UserAuthRow>(`${SELECT_AUTH} WHERE u.code_lookup = ? AND u.is_active = 1`, lookup);
-    return u && verifyCode(code, u.code_hash) ? u : undefined;
-  }
-
-  private findSpecial(code: string): SessionMode | undefined {
-    const lookup = codeLookup(installSecret(this.db), code);
-    const s = this.db.get<{ kind: 'privacy' | 'duress'; code_hash: string }>(
-      'SELECT kind, code_hash FROM special_codes WHERE code_lookup = ? AND is_enabled = 1',
-      lookup,
-    );
-    return s && verifyCode(code, s.code_hash) ? s.kind : undefined;
-  }
-
   /**
    * Phone sign-in: the person picks their name, then types their own phone PIN (never a till code).
    * The PIN is only compared with that person's, so trying numbers reveals nothing about anyone else;
@@ -139,7 +124,7 @@ export class Auth {
       .map((u) => ({ id: u.id, name: u.name }));
   }
 
-  /** Whether a sign-in still stands: not ended elsewhere, the person active and in the same role, a special code still on. */
+  /** Whether a sign-in still stands: not ended elsewhere, the person active and in the same role, the summary account still on. */
   stillValid(session: Session): boolean {
     const row = this.db.get<{ ended_at: string | null; is_active: number; role_id: number }>(
       'SELECT s.ended_at, u.is_active, u.role_id FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ?',
@@ -147,27 +132,45 @@ export class Auth {
     );
     if (!row || row.ended_at !== null || row.is_active !== 1 || row.role_id !== session.roleId) return false;
     if (session.mode !== 'normal') {
-      return !!this.db.get('SELECT 1 AS x FROM special_codes WHERE kind = ? AND is_enabled = 1', session.mode);
+      return session.mode === 'privacy' && !!getSummaryAccount(this.db)?.enabled;
     }
     return true;
   }
 
-  login(code: string): Session {
+  /**
+   * Sign-in with a username and PIN. The hidden summary account (username + password, set by the owner)
+   * opens the reduced, view-only summary as the owner. Unknown names take as long as known ones.
+   */
+  login(username: string, code: string): Session {
     this.checkLock();
-    if (!isValidCode(code)) this.fail('login');
-
-    let user = this.findUser(code);
-    let mode: SessionMode = 'normal';
-    if (!user) {
-      const special = this.findSpecial(code);
-      if (special) {
-        mode = special;
-        // Special codes open the app as the store's first active admin.
-        user = this.db.get<UserAuthRow>(`${SELECT_AUTH} WHERE u.is_active = 1 AND r.is_admin = 1 ORDER BY u.id LIMIT 1`);
-      }
+    const summary = isSummaryLogin(this.db, username, code);
+    if (summary !== null) {
+      if (!summary) this.fail('login');
+      const owner = this.db.get<UserAuthRow>(`${SELECT_AUTH} WHERE u.is_active = 1 AND r.is_admin = 1 ORDER BY u.id LIMIT 1`);
+      if (!owner) this.fail('login');
+      return this.startSession(owner, 'privacy');
     }
-    if (!user) this.fail('login');
-    return this.startSession(user, mode);
+    const user = isValidCode(code) ? this.findByUsername(username) : undefined;
+    const ok = verifyCode(code, user?.code_hash ?? DUMMY_HASH);
+    if (!user || !ok) this.fail('login');
+    return this.startSession(user, 'normal');
+  }
+
+  /** Checks "username:pin" for an active staff member (never the summary account). */
+  private checkCredentials(credentials: string): UserAuthRow | undefined {
+    const text = String(credentials ?? '');
+    const at = text.lastIndexOf(':');
+    if (at <= 0) return undefined;
+    const pin = text.slice(at + 1);
+    const user = isValidCode(pin) ? this.findByUsername(text.slice(0, at)) : undefined;
+    const ok = verifyCode(pin, user?.code_hash ?? DUMMY_HASH);
+    return user && ok ? user : undefined;
+  }
+
+  private findByUsername(username: string): UserAuthRow | undefined {
+    const u = normUsername(username);
+    if (!u) return undefined;
+    return this.db.get<UserAuthRow>(`${SELECT_AUTH} WHERE lower(u.username) = ? AND u.is_active = 1`, u);
   }
 
   private startSession(user: UserAuthRow, mode: SessionMode): Session {
@@ -178,11 +181,11 @@ export class Auth {
         mode,
         this.device,
       );
-      this.db.run(`UPDATE users SET last_login_at = ${NOW_SQL} WHERE id = ?`, user.id);
       const started = this.db.get<{ started_at: string }>('SELECT started_at FROM sessions WHERE id = ?', sessionId);
-      audit(this.db, { userId: user.id, mode, device: this.device }, { action: `auth.login_${mode}`, entity: 'session', entityId: sessionId });
-      if (mode === 'duress') {
-        addAlert(this.db, 'duress', { sessionId, device: this.device });
+      // The summary view leaves no trace in the activity log or the owner's "last signed in".
+      if (mode === 'normal') {
+        this.db.run(`UPDATE users SET last_login_at = ${NOW_SQL} WHERE id = ?`, user.id);
+        audit(this.db, { userId: user.id, mode, device: this.device }, { action: 'auth.login_normal', entity: 'session', entityId: sessionId });
       }
       return {
         id: sessionId,
@@ -203,24 +206,23 @@ export class Auth {
   logout(session: Session): void {
     this.db.tx(() => {
       this.db.run(`UPDATE sessions SET ended_at = ${NOW_SQL} WHERE id = ? AND ended_at IS NULL`, session.id);
-      audit(this.db, { userId: session.userId, mode: session.mode, device: this.device }, { action: 'auth.logout', entity: 'session', entityId: session.id });
+      if (session.mode === 'normal') audit(this.db, { userId: session.userId, mode: session.mode, device: this.device }, { action: 'auth.logout', entity: 'session', entityId: session.id });
     });
   }
 
   /** Finds who a code belongs to (used to credit a sale to a sales rep). Wrong codes count toward the lockout. */
-  identify(code: string): { id: number; name: string } {
+  identify(credentials: string): { id: number; name: string } {
     this.checkLock();
-    if (!isValidCode(code)) this.fail('login');
-    const user = this.findUser(code);
+    const user = this.checkCredentials(credentials);
     if (!user) this.fail('login');
     return { id: user.id, name: user.name };
   }
 
   /** Confirms an approval code: it must belong to an active person whose role may do the action outright. */
-  approve(code: string, action: ActionKey): { approverId: number; approverName: string } {
+  /** Approval is given by a manager or owner typing their username and PIN, sent as "username:pin". */
+  approve(approval: string, action: ActionKey): { approverId: number; approverName: string } {
     this.checkLock();
-    if (!isValidCode(code)) this.fail('approval');
-    const user = this.findUser(code);
+    const user = this.checkCredentials(approval);
     if (!user) this.fail('approval');
     const level = roleLevel(this.db, { id: user.role_id, key: user.role_key, isAdmin: user.is_admin === 1 }, action);
     if (level !== 'allowed') {

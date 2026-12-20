@@ -1,6 +1,6 @@
 import type { Db } from '../db/db.ts';
 import type { Session } from '../../shared/types.ts';
-import { DURESS_BLOCKED_ACTIONS, PRIVACY_VIEW_ACTIONS, type ActionKey, type Level } from '../../shared/permissions.ts';
+import { PRIVACY_VIEW_ACTIONS, type ActionKey, type Level } from '../../shared/permissions.ts';
 import { AppError } from './errors.ts';
 import type { Actor } from './audit.ts';
 import type { Auth } from './auth.ts';
@@ -9,7 +9,6 @@ import { roleLevel } from './roles.ts';
 /** The level this session has for an action, taking the session mode into account. */
 export function sessionLevel(db: Db, session: Session, action: ActionKey): Level {
   if (session.mode === 'privacy') return PRIVACY_VIEW_ACTIONS.has(action) ? 'allowed' : 'denied';
-  if (session.mode === 'duress' && DURESS_BLOCKED_ACTIONS.has(action)) return 'denied';
   return roleLevel(db, { id: session.roleId, key: session.roleKey, isAdmin: session.isAdmin }, action);
 }
 

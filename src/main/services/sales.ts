@@ -103,7 +103,8 @@ export function analyseSale(db: Db, input: SaleInput, settings: SalesSettings) {
   const scoped: { action: ActionKey; scope: string }[] = [];
 
   resolved.forEach((r) => {
-    if (r.input.unitPriceFils !== r.listPriceFils) scoped.push({ action: 'sale.price_override', scope: lineScope(r) });
+    // A typed price for an item saved without one is not a price change.
+    if (r.input.unitPriceFils !== r.listPriceFils && r.listPriceFils > 0) scoped.push({ action: 'sale.price_override', scope: lineScope(r) });
     if (cleanDiscount(r.input.discount)) scoped.push({ action: 'sale.discount_line', scope: lineScope(r) });
   });
   if (cartDiscount) scoped.push({ action: 'sale.discount_cart', scope: cartScope });

@@ -10,6 +10,8 @@ import { Inventory } from './inventory/Inventory.tsx';
 import { Sell } from './sell/Sell.tsx';
 import type { MessageKey } from '../i18n/i18n.ts';
 import { EXTERNAL_REMINDER_DAYS } from '../../shared/backup.ts';
+import type { Level } from '../../shared/permissions.ts';
+import { SummaryView } from './SummaryView.tsx';
 
 type Page = 'sell' | 'inventory' | 'reports' | 'expenses' | 'settings';
 const PAGES: { id: Page; label: MessageKey }[] = [
@@ -69,10 +71,20 @@ function useBackupReminder(userId: number) {
 export function Shell() {
   const { t, status, setStatus, run, language, setLanguage } = useApp();
   const session = status.session!;
-  // Privacy view can only look at figures, so it opens on Reports.
-  const [page, setPage] = useState<Page>(session.mode === 'privacy' ? 'reports' : 'sell');
+  const [page, setPage] = useState<Page>('sell');
+  const [levels, setLevels] = useState<Record<string, Level>>({});
   useIdleLock();
   useBackupReminder(session.userId);
+  useEffect(() => {
+    if (session.mode === 'privacy') return;
+    void callRaw('access.levels', { actions: ['inventory.view', 'barcode.print_labels', 'storage.manage'] }).then((r) => r.ok && setLevels(r.data));
+  }, [session.mode, session.userId]);
+
+  // The hidden summary account sees its own screen and nothing else.
+  if (session.mode === 'privacy') return <SummaryView />;
+
+  // The stock room is the owner's by default; it shows for anyone who may use part of it.
+  const pages = PAGES.filter((p) => p.id !== 'inventory' || ['inventory.view', 'barcode.print_labels', 'storage.manage'].some((a) => levels[a] === 'allowed'));
 
   return (
     <div className="shell">
@@ -80,7 +92,7 @@ export function Shell() {
         <div className="selvedge" aria-hidden="true" />
         <StoreMark size="sm" />
         <ul className="rail-nav">
-          {PAGES.map((p) => (
+          {pages.map((p) => (
             <li key={p.id}>
               <button type="button" className={page === p.id ? 'rail-item on' : 'rail-item'} aria-current={page === p.id ? 'page' : undefined} onClick={() => setPage(p.id)}>
                 <Icon name={p.id} />

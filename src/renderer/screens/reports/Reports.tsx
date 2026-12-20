@@ -26,7 +26,7 @@ export function Reports() {
         setAccess(a);
         if (a.sales === 'denied') setTab(a.checks !== 'denied' ? 'checks' : 'stock');
       },
-      () => setAccess({ sales: 'denied', profit: 'denied', byRep: 'denied', stock: 'denied', export: 'denied', checks: 'denied' }),
+      () => setAccess({ sales: 'denied', profit: 'denied', byRep: 'denied', stock: 'denied', export: 'denied', checks: 'denied', items: 'denied' }),
     );
   }, [run]);
 
@@ -335,9 +335,16 @@ function StockView({ canExport }: { canExport: boolean }) {
         <div className="kpi"><span className="stat-label">{t('rpt.potential')}</span><strong className="kpi-value">{moneyExact(rep.totals.retailFils - rep.totals.costFils)}</strong></div>
         <div className="kpi"><span className="stat-label">{t('rpt.units')}</span><strong className="kpi-value">{num(rep.totals.units)}</strong><span className="kpi-sub">{t('rpt.itemsN', { n: num(rep.totals.items) })}</span></div>
       </div>
+      {rep.totals.outsideUnits > 0 && (
+        <div className="kpi-row">
+          <div className="kpi"><span className="stat-label">{t('st.valueOutside')}</span><strong className="kpi-value">{moneyExact(rep.totals.outsideCostFils)}</strong><span className="kpi-sub">{t('st.unitsHeld', { n: num(rep.totals.outsideUnits) })}</span></div>
+          <div className="kpi"><span className="stat-label">{t('st.retailOutside')}</span><strong className="kpi-value">{moneyExact(rep.totals.outsideRetailFils)}</strong></div>
+          <div className="kpi"><span className="stat-label">{t('st.valueAll')}</span><strong className="kpi-value">{moneyExact(rep.totals.costFils + rep.totals.outsideCostFils)}</strong><span className="kpi-sub">{t('st.unitsAll', { n: num(rep.totals.units + rep.totals.outsideUnits) })}</span></div>
+        </div>
+      )}
       <div className="panel panel-wide panel-flush">
         <table className="table">
-          <thead><tr><th>{t('rpt.category')}</th><th className="num">{t('rpt.items')}</th><th className="num">{t('rpt.units')}</th><th className="num">{t('rpt.costValue')}</th><th className="num">{t('rpt.retailValue')}</th></tr></thead>
+          <thead><tr><th>{t('rpt.category')}</th><th className="num">{t('rpt.items')}</th><th className="num">{t('rpt.units')}</th><th className="num">{t('rpt.costValue')}</th><th className="num">{t('rpt.retailValue')}</th>{rep.totals.outsideUnits > 0 && <><th className="num">{t('st.outsideUnits')}</th><th className="num">{t('st.valueOutside')}</th></>}</tr></thead>
           <tbody>
             {rep.rows.map((r) => (
               <tr key={String(r.categoryId)}>
@@ -346,6 +353,7 @@ function StockView({ canExport }: { canExport: boolean }) {
                 <td className="num">{num(r.units)}</td>
                 <td className="num strong">{moneyExact(r.costFils)}</td>
                 <td className="num">{moneyExact(r.retailFils)}</td>
+                {rep.totals.outsideUnits > 0 && <><td className="num muted">{num(r.outsideUnits)}</td><td className="num muted">{moneyExact(r.outsideCostFils)}</td></>}
               </tr>
             ))}
           </tbody>

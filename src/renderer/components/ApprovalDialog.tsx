@@ -19,8 +19,9 @@ export function ApprovalDialog({ actionLabel, onSubmit, onCancel }: Props) {
       {error && <p className="form-error" role="alert">{error}</p>}
       <CodePad
         submitLabel={t('approval.approve')}
-        onSubmit={async (code) => {
-          const e = await onSubmit(code);
+        onSubmit={async (username, pin) => {
+          // An approval is the approver's username and PIN together.
+          const e = await onSubmit(`${username}:${pin}`);
           setError(e ? errorText(e) : null);
         }}
       />

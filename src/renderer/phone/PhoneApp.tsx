@@ -300,7 +300,7 @@ function Main() {
     { id: 'today', label: 'ph.today', icon: 'M4 13h4v7H4zM10 8h4v12h-4zM16 4h4v16h-4z' },
     ...(access?.sales === 'allowed' ? [{ id: 'reports' as Tab, label: 'nav.reports' as MessageKey, icon: 'M4 19h16M7 16V9m5 7V5m5 11v-4' }] : []),
     ...(access?.checks === 'allowed' ? [{ id: 'checks' as Tab, label: 'chk.tab' as MessageKey, icon: 'M12 4 2.8 19.5h18.4L12 4Zm0 6v4.5m0 2.5h.01' }] : []),
-    { id: 'stock', label: 'ph.stock', icon: 'M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5zM3.5 7.5 12 12l8.5-4.5M12 12v9' },
+    ...(access?.items === 'allowed' ? [{ id: 'stock' as Tab, label: 'ph.stock' as MessageKey, icon: 'M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5zM3.5 7.5 12 12l8.5-4.5M12 12v9' }] : []),
   ];
   return (
     <div className="ph-app">

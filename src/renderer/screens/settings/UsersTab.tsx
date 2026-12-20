@@ -8,6 +8,7 @@ import { Icon } from '../../components/Icon.tsx';
 interface Draft {
   id: number | null;
   name: string;
+  username: string;
   roleId: number;
   language: Language;
   commission: string;
@@ -29,6 +30,22 @@ export function UsersTab() {
   const [codeFor, setCodeFor] = useState<UserRow | null>(null);
   const [newCode, setNewCode] = useState({ code: '', confirm: '' });
   const [error, setError] = useState<string | null>(null);
+  // Shown once after the update that brought usernames, so the owner checks the ones that were made.
+  const [notice, setNotice] = useState(() => {
+    try {
+      return localStorage.getItem('hfpos.usernamesChecked') !== '1';
+    } catch {
+      return false;
+    }
+  });
+  const closeNotice = () => {
+    setNotice(false);
+    try {
+      localStorage.setItem('hfpos.usernamesChecked', '1');
+    } catch {
+      /* nothing to remember it in */
+    }
+  };
 
   useEffect(() => {
     run('roles.list', {}, { quiet: true })
@@ -42,12 +59,12 @@ export function UsersTab() {
   const openNew = () => {
     const rep = roles.find((r) => r.key === 'sales_rep') ?? roles[0];
     setError(null);
-    setDraft({ id: null, name: '', roleId: rep?.id ?? 0, language, commission: '0', isActive: true, code: '', confirm: '' });
+    setDraft({ id: null, name: '', username: '', roleId: rep?.id ?? 0, language, commission: '0', isActive: true, code: '', confirm: '' });
   };
 
   const openEdit = (u: UserRow) => {
     setError(null);
-    setDraft({ id: u.id, name: u.name, roleId: u.roleId, language: u.language, commission: String(u.commissionBp / 100), isActive: u.isActive, code: '', confirm: '' });
+    setDraft({ id: u.id, name: u.name, username: u.username, roleId: u.roleId, language: u.language, commission: String(u.commissionBp / 100), isActive: u.isActive, code: '', confirm: '' });
   };
 
   const save = async () => {
@@ -55,7 +72,7 @@ export function UsersTab() {
     const commissionBp = pctToBp(draft.commission);
     if (draft.id === null && draft.code !== draft.confirm) return setError(t('setup.codesDiffer'));
     try {
-      const base = { name: draft.name, roleId: draft.roleId, language: draft.language, commissionBp };
+      const base = { name: draft.name, username: draft.username.trim() || undefined, roleId: draft.roleId, language: draft.language, commissionBp };
       const list = draft.id === null
         ? await run('users.create', { ...base, code: draft.code })
         : await run('users.update', { ...base, id: draft.id, isActive: draft.isActive });
@@ -92,6 +109,17 @@ export function UsersTab() {
         </button>
       </header>
 
+      {notice && users && users.length > 0 && (
+        <div className="callout callout-row">
+          <Icon name="user" size={18} />
+          <div>
+            <p className="strong">{t('users.usernamesTitle')}</p>
+            <p>{t('users.usernamesBody')}</p>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={closeNotice}>{t('users.usernamesOk')}</button>
+        </div>
+      )}
+
       {!users ? (
         <p className="muted">{t('common.loading')}</p>
       ) : (
@@ -99,6 +127,7 @@ export function UsersTab() {
           <thead>
             <tr>
               <th>{t('users.name')}</th>
+              <th>{t('login.username')}</th>
               <th>{t('users.role')}</th>
               <th>{t('users.language')}</th>
               <th className="num">{t('users.commission')}</th>
@@ -111,6 +140,7 @@ export function UsersTab() {
             {users.map((u) => (
               <tr key={u.id} className={u.isActive ? '' : 'row-dim'}>
                 <td className="strong">{u.name}</td>
+                <td dir="auto"><code>{u.username}</code></td>
                 <td>{roleName(u)}</td>
                 <td>{u.language === 'ar' ? t('common.arabic') : t('common.english')}</td>
                 <td className="num">{num(u.commissionBp / 100)}</td>
@@ -140,6 +170,17 @@ export function UsersTab() {
           <div className="grid-2">
             <Field label={t('users.name')}>
               <input className="input" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
+            </Field>
+            <Field label={t('login.username')} hint={t('users.usernameHint')}>
+              <input
+                className="input"
+                dir="auto"
+                autoCapitalize="off"
+                spellCheck={false}
+                value={draft.username}
+                placeholder={draft.name.trim().toLowerCase().replace(/\s+/g, '.')}
+                onChange={(e) => setDraft({ ...draft, username: e.target.value.replace(/\s/g, '').toLowerCase().slice(0, 30) })}
+              />
             </Field>
             <Field label={t('users.role')}>
               <select className="input" value={draft.roleId} onChange={(e) => setDraft({ ...draft, roleId: Number(e.target.value) })}>
