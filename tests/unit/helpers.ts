@@ -52,6 +52,7 @@ export function memoryDb(): Db {
 /** What the fake printer received, for tests to inspect. */
 export const printed: { html: string; settings: unknown; opts: { openDrawer: boolean } }[] = [];
 export const drawerPulses: number[] = [];
+export const labelJobs: { html: string; opts: { printer?: string | null; pageMm?: { w: number; h: number } | null } }[] = [];
 /** Files the fake Save dialog received. */
 export const saved: { fileName: string; data: string | Uint8Array }[] = [];
 
@@ -63,7 +64,10 @@ export const fakePlatform: Platform = {
   readLogoDataUrl: () => null,
   chooseLogo: async () => 'data:image/png;base64,AAAA',
   removeLogo: () => {},
-  printHtml: async () => true,
+  printHtml: async (html, opts) => {
+    labelJobs.push({ html, opts: opts ?? {} });
+    return true;
+  },
   printers: async () => [{ name: 'Receipt printer', isDefault: true }],
   printReceipt: async (html, settings, opts) => {
     printed.push({ html, settings, opts });

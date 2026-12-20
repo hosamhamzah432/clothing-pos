@@ -135,14 +135,23 @@ function createPlatform(dir: string, close: () => void): Platform {
       fs.writeFileSync(result.filePath, data);
       return result.filePath;
     },
-    async printHtml(html) {
+    async printHtml(html, opts = {}) {
       const file = path.join(os.tmpdir(), `clothing-pos-print-${process.pid}-${Date.now()}.html`);
       fs.writeFileSync(file, html, 'utf8');
-      const win = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+      // Shown off-screen rather than hidden: some Windows setups never open the print window for a hidden page.
+      const win = new BrowserWindow({ show: false, x: -10000, y: -10000, width: 800, height: 600, skipTaskbar: true, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
       try {
         await win.loadFile(file);
+        const printer = opts.printer ?? null;
+        const page = opts.pageMm ? { width: Math.round(opts.pageMm.w * 1000), height: Math.round(opts.pageMm.h * 1000) } : ('A4' as const);
+        if (!printer) win.showInactive();
         return await new Promise<boolean>((resolve) => {
-          win.webContents.print({ silent: false, printBackground: true }, (success) => resolve(success));
+          win.webContents.print(
+            printer
+              ? { silent: true, deviceName: printer, printBackground: true, margins: { marginType: 'none' }, pageSize: page }
+              : { silent: false, printBackground: true, ...(opts.pageMm ? { margins: { marginType: 'none' as const }, pageSize: page } : {}) },
+            (success) => resolve(success),
+          );
         });
       } finally {
         win.destroy();

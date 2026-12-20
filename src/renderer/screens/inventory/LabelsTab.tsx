@@ -8,24 +8,32 @@ import { Field } from '../../components/Field.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { ItemPicker } from './ItemPicker.tsx';
 import { localName, variantLabel } from './names.ts';
+import { LabelSetupFields, useLabelSetup, type LabelSetup } from './labelSetup.tsx';
 
-export type LabelFormat = 'sheet' | 'roll50' | 'roll40';
-type Format = LabelFormat;
+/** Sends labels to the chosen label printer at the label's size (or asks with the Windows print window). */
+export function printLabels(run: ReturnType<typeof useApp>['run'], html: string, setup: LabelSetup) {
+  return run('labels.print', {
+    html,
+    printer: setup.printer || null,
+    pageMm: setup.format === 'sheet' ? null : { w: setup.widthMm, h: setup.heightMm },
+  });
+}
+
+export type { LabelFormat } from './labelSetup.tsx';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-const FORMATS: Record<Format, { page: string; label: { w: number; h: number }; grid?: { cols: number; rows: number; padTop: number; padSide: number } }> = {
-  sheet: { page: 'A4', label: { w: 70, h: 37 }, grid: { cols: 3, rows: 8, padTop: 0.5, padSide: 0 } },
-  roll50: { page: '50mm 30mm', label: { w: 50, h: 30 } },
-  roll40: { page: '40mm 25mm', label: { w: 40, h: 25 } },
-};
+/** The A4 sticker sheet: 3 × 8 labels of 70 × 37 mm. */
+const SHEET = { w: 70, h: 37, cols: 3, padTop: 0.5 };
 
 export function buildLabelsHtml(
   items: { row: StockRow; copies: number }[],
-  opts: { format: Format; showPrice: boolean; showName: boolean; language: Language; storeName: string; price(fils: number): string },
+  opts: { setup: Pick<LabelSetup, 'format' | 'widthMm' | 'heightMm'>; showPrice: boolean; showName: boolean; language: Language; storeName: string; price(fils: number): string },
 ): string {
-  const f = FORMATS[opts.format];
-  const small = f.label.h < 30;
+  const sheet = opts.setup.format === 'sheet';
+  const f = { label: sheet ? { w: SHEET.w, h: SHEET.h } : { w: opts.setup.widthMm, h: opts.setup.heightMm } };
+  const small = f.label.h < 30 || f.label.w < 40;
+  const tiny = f.label.h < 22;
   const labels: string[] = [];
   for (const { row, copies } of items) {
     for (let i = 0; i < copies; i++) {
@@ -37,18 +45,17 @@ export function buildLabelsHtml(
       </div>`);
     }
   }
-  const g = f.grid;
-  const pageCss = g
-    ? `@page{size:A4;margin:${g.padTop * 10}mm ${g.padSide}mm}
-       .sheet{display:grid;grid-template-columns:repeat(${g.cols},${f.label.w}mm);grid-auto-rows:${f.label.h}mm;justify-content:center}`
-    : `@page{size:${f.page};margin:0}.sheet{display:block}.l{page-break-after:always}`;
+  const pageCss = sheet
+    ? `@page{size:A4;margin:${SHEET.padTop * 10}mm 0}
+       .sheet{display:grid;grid-template-columns:repeat(${SHEET.cols},${f.label.w}mm);grid-auto-rows:${f.label.h}mm;justify-content:center}`
+    : `@page{size:${f.label.w}mm ${f.label.h}mm;margin:0}html,body{width:${f.label.w}mm}.sheet{display:block}.l{page-break-after:always;break-after:page}.l:last-child{page-break-after:auto;break-after:auto}`;
   return `<!doctype html><html dir="${opts.language === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><style>
     ${pageCss}
     *{box-sizing:border-box;margin:0}
     body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;color:#000}
     .l{width:${f.label.w}mm;height:${f.label.h}mm;padding:${small ? 1.2 : 2}mm ${small ? 2 : 3}mm;display:flex;flex-direction:column;overflow:hidden}
     .n{font-size:${small ? 7 : 8.5}pt;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .v{font-size:${small ? 6.5 : 7.5}pt;min-height:1em}
+    .v{font-size:${small ? 6.5 : 7.5}pt;min-height:1em${tiny ? ';display:none' : ''}}
     .b{flex:1;min-height:0;margin:0.6mm 0;direction:ltr}
     .row{display:flex;justify-content:space-between;align-items:baseline;gap:2mm}
     .c{font-size:${small ? 6 : 7}pt;letter-spacing:.06em;direction:ltr}
@@ -60,7 +67,7 @@ export function buildLabelsHtml(
 export type LabelRequest = { row: StockRow; copies: number }[];
 
 export function LabelsTab({ initial }: { initial?: LabelRequest | null }) {
-  const { t, run, status, language, num } = useApp();
+  const { t, run, status, language, num, toast } = useApp();
   const [items, setItems] = useState<{ row: StockRow; copies: string }[]>(() => (initial ?? []).map((i) => ({ row: i.row, copies: String(i.copies) })));
   const [browsing, setBrowsing] = useState(false);
   const add = (rows: StockRow[], copies?: (r: StockRow) => number) =>
@@ -68,7 +75,7 @@ export function LabelsTab({ initial }: { initial?: LabelRequest | null }) {
       const have = new Set(list.map((i) => i.row.variantId));
       return [...list, ...rows.filter((r) => !have.has(r.variantId)).map((row) => ({ row, copies: String(copies ? copies(row) : Math.max(row.qtyOnHand, 1)) }))];
     });
-  const [format, setFormat] = useState<Format>('sheet');
+  const label = useLabelSetup();
   const [showPrice, setShowPrice] = useState(true);
   const [showName, setShowName] = useState(true);
   const [labelLang, setLabelLang] = useState<Language>(language);
@@ -79,10 +86,11 @@ export function LabelsTab({ initial }: { initial?: LabelRequest | null }) {
     const storeName = (labelLang === 'ar' ? status.settings.store.nameAr : status.settings.store.name) || status.settings.store.name;
     const html = buildLabelsHtml(
       items.map((i) => ({ row: i.row, copies: Math.min(Number(i.copies) || 0, 500) })),
-      { format, showPrice, showName, language: labelLang, storeName, price: (f) => formatMoney(f, status.settings.region.currency, { language: labelLang }) },
+      { setup: label.setup, showPrice, showName, language: labelLang, storeName, price: (f) => formatMoney(f, status.settings.region.currency, { language: labelLang }) },
     );
     try {
-      await run('labels.print', { html });
+      await printLabels(run, html, label.setup);
+      toast(t('lbl.sent'), 'success');
     } catch {
       /* shown as a toast */
     }
@@ -95,13 +103,7 @@ export function LabelsTab({ initial }: { initial?: LabelRequest | null }) {
         <p className="muted measure">{t('lbl.help')}</p>
       </header>
       <div className="grid-3">
-        <Field label={t('lbl.format')}>
-          <select className="input" value={format} onChange={(e) => setFormat(e.target.value as Format)}>
-            <option value="sheet">{t('lbl.sheet')}</option>
-            <option value="roll50">{t('lbl.roll50')}</option>
-            <option value="roll40">{t('lbl.roll40')}</option>
-          </select>
-        </Field>
+        <LabelSetupFields {...label} />
         <Field label={t('lbl.language')}>
           <select className="input" value={labelLang} onChange={(e) => setLabelLang(e.target.value as Language)}>
             <option value="en">{t('common.english')}</option>
@@ -143,7 +145,7 @@ export function LabelsTab({ initial }: { initial?: LabelRequest | null }) {
         </table>
       )}
       <div className="form-actions">
-        <button type="button" className="btn btn-primary" disabled={total === 0} onClick={() => void print()}>{t('lbl.print', { count: num(total) })}</button>
+        <button type="button" className="btn btn-primary" disabled={total === 0 || !label.sizeOk} onClick={() => void print()}>{t('lbl.print', { count: num(total) })}</button>
       </div>
     </div>
   );

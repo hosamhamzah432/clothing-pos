@@ -432,9 +432,6 @@ select.input { padding-inline-end: 2rem; }
 .gen-side { position: sticky; top: 1rem; }
 .btn-block { width: 100%; }
 .label-preview { align-self: center; display: flex; flex-direction: column; background: #fff; color: #000; border-radius: 4px; box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--line); font-family: 'Segoe UI', Tahoma, Arial, sans-serif; }
-.label-sheet { width: 280px; height: 148px; padding: 8px 12px; }
-.label-roll50 { width: 250px; height: 150px; padding: 10px 15px; }
-.label-roll40 { width: 224px; height: 140px; padding: 7px 11px; }
 .lp-name { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lp-sub { font-size: 11px; min-height: 1em; }
 .lp-bars { flex: 1; min-height: 0; margin: 3px 0; direction: ltr; }
@@ -721,3 +718,6 @@ form.panel > .fieldset { margin-block: 1.25rem 0.5rem; padding-block-start: 1rem
 .login-forgot { margin-top: 0.75rem; align-self: center; }
 .login-found { font-size: 1.1rem; margin-top: 0.75rem; }
 .login-found code { font-size: 1.25rem; font-weight: 600; padding: 0.15rem 0.5rem; }
+.label-size .input-num { width: 4.5rem; }
+.label-presets { margin-top: 0.4rem; }
+.label-presets .chip { min-height: 30px; padding: 0 0.6rem; font-size: 0.85rem; }

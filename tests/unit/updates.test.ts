@@ -237,3 +237,21 @@ test('sign-in forgives how the username is typed, and a PIN can show its usernam
   const wrong = await api.call('auth.usernameFor', { code: '0000' });
   assert.equal(!wrong.ok && wrong.error.code, 'invalid_code');
 });
+
+test('labels go straight to the chosen label printer at a custom size', async () => {
+  const { api } = await shop();
+  const { labelJobs } = await import('./helpers.ts');
+  labelJobs.length = 0;
+  assert.deepEqual((await ok(api.call('labels.printers', {}))).map((p) => p.name), ['Receipt printer']);
+  await ok(api.call('labels.print', { html: '<p>x</p>', printer: 'Receipt printer', pageMm: { w: 40, h: 30 } }));
+  assert.deepEqual(labelJobs[0].opts, { printer: 'Receipt printer', pageMm: { w: 40, h: 30 } });
+  const gone = await api.call('labels.print', { html: '<p>x</p>', printer: 'Xprinter XP-365B', pageMm: { w: 40, h: 30 } });
+  assert.equal(!gone.ok && gone.error.code, 'conflict', 'a printer that isn’t connected is reported');
+  const big = await api.call('labels.print', { html: '<p>x</p>', printer: null, pageMm: { w: 200, h: 30 } });
+  assert.equal(!big.ok && big.error.code, 'invalid_input');
+  await ok(api.call('labels.print', { html: '<p>x</p>', printer: null, pageMm: null }));
+  assert.deepEqual(labelJobs[1].opts, { printer: null, pageMm: null });
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
+  const rep = await api.call('labels.printers', {});
+  assert.equal(!rep.ok && rep.error.code, 'approval_required');
+});

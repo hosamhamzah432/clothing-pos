@@ -400,8 +400,6 @@ export const en = {
   'lbl.copies': "Labels",
   'lbl.format': "Label format",
   'lbl.sheet': "A4 sheet, 3 × 8 (70 × 37 mm)",
-  'lbl.roll50': "Label printer, 50 × 30 mm",
-  'lbl.roll40': "Label printer, 40 × 25 mm",
   'lbl.showPrice': "Show price",
   'lbl.showName': "Show item name",
   'lbl.language': "Label language",
@@ -1239,6 +1237,16 @@ export const en = {
   'login.forgotYours': 'Your username is',
   'login.forgotNone': 'No one has that PIN, or more than one person does. Ask the owner.',
   'log.auth.username_hint': 'Looked up their username with their PIN',
+  'lbl.printer': 'Label printer',
+  'lbl.printerHint': 'Labels go straight to this printer. Install its driver in Windows first.',
+  'lbl.askEachTime': 'Ask each time (Windows print window)',
+  'lbl.roll': 'Label printer roll (one label each)',
+  'lbl.size': 'Label size (width × height)',
+  'lbl.sizeHint': 'In mm, as written on the label roll ({min}–{max}).',
+  'lbl.sizeRange': 'Width and height must be {min} to {max} mm.',
+  'lbl.width': 'Width in mm',
+  'lbl.height': 'Height in mm',
+  'lbl.sent': 'Labels sent to the printer.',
 } as const;
 
 export type MessageKey = keyof typeof en;

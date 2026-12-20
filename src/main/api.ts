@@ -84,7 +84,8 @@ export interface Platform {
   chooseLogo(): Promise<string | null>;
   removeLogo(): void;
   /** Shows the system print dialog for an HTML page (barcode labels). */
-  printHtml(html: string): Promise<boolean>;
+  /** Prints a page. With a printer name it goes straight there at the given page size (mm); without, Windows asks. */
+  printHtml(html: string, opts?: { printer?: string | null; pageMm?: { w: number; h: number } | null }): Promise<boolean>;
   /** Receipt printer. */
   printers(): Promise<{ name: string; isDefault: boolean }[]>;
   printReceipt(html: string, settings: PrintSettings, opts: { openDrawer: boolean }): Promise<void>;
@@ -666,7 +667,24 @@ export class Api {
         this.guard('barcode.print_labels', a.approvalCode);
         const html = String(a.html ?? '');
         if (html.length > 5_000_000) throw invalid('Too many labels at once.');
-        return { printed: await this.platform.printHtml(html) };
+        const printer = typeof a.printer === 'string' && a.printer.trim() ? a.printer.trim().slice(0, 200) : null;
+        let pageMm: { w: number; h: number } | null = null;
+        if (a.pageMm) {
+          const w = Number(a.pageMm.w);
+          const h = Number(a.pageMm.h);
+          if (!(w >= 15 && w <= 120 && h >= 15 && h <= 120)) throw invalid('Label size must be 15 to 120 mm.');
+          pageMm = { w, h };
+        }
+        if (printer && !(await this.platform.printers()).some((p) => p.name === printer)) {
+          throw new AppError('conflict', 'That label printer isn’t connected. Check it is on and plugged in, or choose it again.');
+        }
+        const printed = await this.platform.printHtml(html, { printer, pageMm });
+        if (!printed && printer) throw new AppError('conflict', 'The label printer didn’t accept the job. Check it is on, has labels, and isn’t paused in Windows.');
+        return { printed };
+      },
+      'labels.printers': () => {
+        this.guard('barcode.print_labels');
+        return this.platform.printers();
       },
       'report.access': () => {
         const s = this.requireSession();
