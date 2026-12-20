@@ -5,7 +5,7 @@ import { BUILTIN_SIZE_PRESETS } from '../../shared/inventory.ts';
 import { AppError, invalid } from './errors.ts';
 import { audit, type Actor } from './audit.ts';
 import { cleanBarcode, nextInternalBarcode } from './barcodes.ts';
-import { applyMovement } from './stock.ts';
+import { addToStorage, applyMovement } from './stock.ts';
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const ICON_KEY = /^[a-z0-9_]{2,32}$/;
@@ -39,12 +39,21 @@ export interface CategoryInput {
   sortOrder: number;
 }
 
+/** The category for items saved without one (made the first time it's needed). */
+function generalCategory(db: Db, actor: Actor): number {
+  const r = db.get<{ id: number }>("SELECT id FROM categories WHERE name_en = 'General' AND parent_id IS NULL AND is_active = 1 ORDER BY id LIMIT 1");
+  if (r) return r.id;
+  return saveCategory(db, actor, { id: null, parentId: null, nameEn: 'General', nameAr: 'عام', iconKey: 'hanger', color: '#5B6770', sortOrder: 999 });
+}
+
 export function saveCategory(db: Db, actor: Actor, input: CategoryInput): number {
   const nameEn = text(input.nameEn, 60);
   const nameAr = text(input.nameAr, 60);
   if (!nameEn && !nameAr) throw invalid('Enter the category name in English or Arabic.');
-  if (!ICON_KEY.test(String(input.iconKey))) throw invalid('Choose an icon.');
-  if (!HEX.test(String(input.color))) throw invalid('Choose a color.');
+  // Only the name is needed; a missing icon or color gets the defaults.
+  const iconKey = ICON_KEY.test(String(input.iconKey ?? '')) ? String(input.iconKey) : 'tshirt';
+  const color = HEX.test(String(input.color ?? '')) ? String(input.color) : '#23408E';
+  input = { ...input, iconKey, color };
   const sortOrder = Number.isSafeInteger(input.sortOrder) ? input.sortOrder : 0;
   return db.tx(() => {
     if (input.parentId) {
@@ -150,14 +159,14 @@ export function deleteSizePreset(db: Db, actor: Actor, id: string): void {
 
 interface VariantDbRow {
   id: number; product_id: number; size: string; color: string; barcode: string; cost_fils: number; price_fils: number;
-  qty_on_hand: number; reorder_level: number; is_active: number;
+  qty_on_hand: number; qty_outside: number; reorder_level: number; is_active: number;
 }
 
 function toVariant(v: VariantDbRow, showCost: boolean): Variant {
   return {
     id: v.id, productId: v.product_id, size: v.size, color: v.color, barcode: v.barcode,
     costFils: showCost ? v.cost_fils : null, priceFils: v.price_fils, qtyOnHand: v.qty_on_hand,
-    reorderLevel: v.reorder_level, isActive: v.is_active === 1,
+    qtyOutside: v.qty_outside ?? 0, reorderLevel: v.reorder_level, isActive: v.is_active === 1,
   };
 }
 
@@ -178,6 +187,8 @@ export interface StockQuery {
   search?: string;
   categoryId?: number | null;
   lowStock?: boolean;
+  /** Only items with units in the outside storage. */
+  outside?: boolean;
   includeArchived?: boolean;
   limit?: number;
   offset?: number;
@@ -192,6 +203,7 @@ export function listStock(db: Db, q: StockQuery, showCost: boolean): { rows: Sto
     params.push(q.categoryId, q.categoryId);
   }
   if (q.lowStock) where.push('v.qty_on_hand <= v.reorder_level');
+  if (q.outside) where.push('v.qty_outside > 0');
   const search = text(q.search, 80);
   if (search) {
     const like = '%' + search.replace(/[\\%_]/g, (c) => '\\' + c) + '%';
@@ -215,7 +227,7 @@ export function listStock(db: Db, q: StockQuery, showCost: boolean): { rows: Sto
     rows: rows.map((r) => ({
       variantId: r.id, productId: r.product_id, categoryId: r.category_id, nameEn: r.name_en, nameAr: r.name_ar,
       type: r.type, brand: r.brand, size: r.size, color: r.color, barcode: r.barcode,
-      costFils: showCost ? r.cost_fils : null, priceFils: r.price_fils, qtyOnHand: r.qty_on_hand,
+      costFils: showCost ? r.cost_fils : null, priceFils: r.price_fils, qtyOnHand: r.qty_on_hand, qtyOutside: r.qty_outside ?? 0,
       reorderLevel: r.reorder_level, isActive: r.is_active === 1 && r.p_active === 1,
     })),
   };
@@ -256,8 +268,13 @@ export function saveProduct(db: Db, actor: Actor, id: number | null, input: Prod
   const nameEn = text(input.nameEn, 100);
   const nameAr = text(input.nameAr, 100);
   if (!nameEn && !nameAr) throw invalid('Enter the item name in English or Arabic.');
-  const variants = Array.isArray(input.variants) ? input.variants : [];
+  // Only the name is needed: no sizes means one plain size, no category means "General".
+  let variants = Array.isArray(input.variants) ? input.variants : [];
+  if (variants.length === 0 && id === null) {
+    variants = [{ id: null, size: '', color: '', barcode: '', costFils: 0, priceFils: 0, reorderLevel: 0, openingQty: 0 }];
+  }
   if (variants.length === 0) throw invalid('Add at least one size or color.');
+  if (!input.categoryId) input = { ...input, categoryId: generalCategory(db, actor) };
   if (variants.length > 300) throw invalid('An item can have up to 300 sizes and colors.');
 
   return db.tx(() => {
@@ -285,7 +302,7 @@ export function saveProduct(db: Db, actor: Actor, id: number | null, input: Prod
       const key = `${size.toLowerCase()}|${color.toLowerCase()}`;
       if (seen.has(key)) throw invalid(`The size/color ${[size, color].filter(Boolean).join(' / ') || '(blank)'} is listed twice.`);
       seen.add(key);
-      const price = money(v.priceFils, 'Price');
+      const price = money(v.priceFils ?? 0, 'Price');
       const reorder = Number.isSafeInteger(v.reorderLevel) && v.reorderLevel >= 0 ? v.reorderLevel : 0;
       let barcode = v.barcode ? cleanBarcode(v.barcode) : null;
       if (v.barcode && !barcode) throw invalid(`Barcode “${v.barcode}” has characters a scanner can’t produce.`);
@@ -296,7 +313,7 @@ export function saveProduct(db: Db, actor: Actor, id: number | null, input: Prod
         if (!barcode) barcode = nextInternalBarcode(db);
         const clash = db.get<{ id: number }>('SELECT id FROM product_variants WHERE barcode = ? AND id <> ?', barcode, v.id);
         if (clash) throw new AppError('conflict', `Barcode ${barcode} is already used by another item.`);
-        const cost = opts.keepCost ? old.cost_fils : money(v.costFils, 'Cost');
+        const cost = opts.keepCost ? old.cost_fils : money(v.costFils ?? 0, 'Cost');
         db.run(
           `UPDATE product_variants SET size = ?, color = ?, barcode = ?, cost_fils = ?, price_fils = ?, reorder_level = ?, is_active = ?, updated_at = ${NOW_SQL} WHERE id = ?`,
           size, color, barcode, cost, price, reorder, v.isActive === false ? 0 : 1, v.id,
@@ -304,7 +321,7 @@ export function saveProduct(db: Db, actor: Actor, id: number | null, input: Prod
       } else {
         if (!barcode) barcode = nextInternalBarcode(db);
         if (db.get('SELECT 1 FROM product_variants WHERE barcode = ?', barcode)) throw new AppError('conflict', `Barcode ${barcode} is already used by another item.`);
-        const cost = opts.keepCost ? 0 : money(v.costFils, 'Cost');
+        const cost = opts.keepCost ? 0 : money(v.costFils ?? 0, 'Cost');
         const variantId = db.run(
           'INSERT INTO product_variants (product_id, size, color, barcode, cost_fils, price_fils, reorder_level) VALUES (?, ?, ?, ?, ?, ?, ?)',
           productId, size, color, barcode, cost, price, reorder,
@@ -312,6 +329,9 @@ export function saveProduct(db: Db, actor: Actor, id: number | null, input: Prod
         const opening = v.openingQty ?? 0;
         if (!Number.isSafeInteger(opening) || opening < 0) throw invalid('Starting stock must be a whole number, 0 or more.');
         if (opening > 0) applyMovement(db, actor, { variantId, qtyChange: opening, reason: 'opening', unitCostFils: cost, refType: 'product', refId: productId });
+        const outside = v.openingOutside ?? 0;
+        if (!Number.isSafeInteger(outside) || outside < 0) throw invalid('Storage quantity must be a whole number, 0 or more.');
+        if (outside > 0) addToStorage(db, actor, [{ variantId, qty: outside, unitCostFils: cost }], { useCurrentCost: true });
       }
     }
     audit(db, actor, {

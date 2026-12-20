@@ -29,8 +29,10 @@ export interface RemoteStatus {
   enabled: boolean;
   running: boolean;
   port: number;
-  /** Addresses on this network the phone can use. */
+  /** Addresses the phone can use (Tailscale first). */
   addresses: string[];
+  /** The till's Tailscale address, for using a phone outside the shop; null when Tailscale isn't on. */
+  tailscale: string | null;
   fingerprint: string | null;
   /** Why it isn't running: the port is taken, or it failed to start. */
   error: 'port_in_use' | 'start_failed' | null;
@@ -42,6 +44,8 @@ export interface PairingInfo {
   /** QR code modules (true = dark). */
   qr: boolean[][];
   expiresAt: string;
+  /** True when the link uses Tailscale, so the phone also works outside the shop. */
+  anywhere: boolean;
 }
 
 /** Methods a phone may call; everything else is refused before it reaches the till's code. */

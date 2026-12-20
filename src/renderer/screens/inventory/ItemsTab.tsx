@@ -46,6 +46,7 @@ export function ItemsTab({ can }: { can(a: ActionKey): boolean }) {
 
   const catOf = (id: number) => categories.find((c) => c.id === id);
   const canEdit = can('product.edit') || can('product.create');
+  const showOutside = can('storage.manage') || !!data?.rows.some((r) => r.qtyOutside > 0);
 
   return (
     <div className="stack">
@@ -113,6 +114,7 @@ export function ItemsTab({ can }: { can(a: ActionKey): boolean }) {
                 <th className="num">{t('inv.price')}</th>
                 {data.canSeeCost && <th className="num">{t('inv.cost')}</th>}
                 <th className="num">{t('inv.qty')}</th>
+                {showOutside && <th className="num">{t('st.outside')}</th>}
                 <th />
               </tr>
             </thead>
@@ -141,6 +143,7 @@ export function ItemsTab({ can }: { can(a: ActionKey): boolean }) {
                     <td className="num">
                       <span className={low ? 'qty qty-low' : 'qty'}>{num(r.qtyOnHand)}</span>
                     </td>
+                    {showOutside && <td className="num muted">{r.qtyOutside ? num(r.qtyOutside) : '—'}</td>}
                     <td className="row-actions-cell">
                       <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHistory(r)}>{t('inv.history')}</button>
                       {can('stock.adjust') && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAdjusting(r)}>{t('inv.adjust')}</button>}
@@ -241,6 +244,7 @@ function HistoryDialog({ row, onClose }: { row: StockRow; onClose(): void }) {
           <thead>
             <tr>
               <th>{t('inv.when')}</th>
+              <th>{t('st.where')}</th>
               <th>{t('inv.reason')}</th>
               <th className="num">{t('inv.change')}</th>
               <th className="num">{t('inv.after')}</th>
@@ -252,7 +256,8 @@ function HistoryDialog({ row, onClose }: { row: StockRow; onClose(): void }) {
             {moves.map((m) => (
               <tr key={m.id}>
                 <td className="nowrap muted">{num(new Date(m.at).toLocaleString(locale))}</td>
-                <td>{t(`reason.${m.reason}` as MessageKey)}</td>
+                <td>{m.location === 'outside' ? t('st.outside') : t('st.store')}</td>
+                <td>{m.refType === 'outside_storage' ? t('reason.from_storage') : t(`reason.${m.reason}` as MessageKey)}</td>
                 <td className={`num strong ${m.qtyChange > 0 ? 'pos' : 'neg'}`}>{num(m.qtyChange > 0 ? `+${m.qtyChange}` : m.qtyChange)}</td>
                 <td className="num">{num(m.qtyAfter)}</td>
                 <td>{m.userName ?? ''}{m.approverName ? ` (${m.approverName})` : ''}</td>

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ok, setupStore } from './helpers.ts';
+import { ok, oldStockLevels, setupStore } from './helpers.ts';
 import { ean13CheckDigit, isValidEan13 } from '../../src/main/services/barcodes.ts';
 import { weightedCost } from '../../src/main/services/stock.ts';
 import { parseCsv, toCsv } from '../../src/main/services/importExport.ts';
@@ -8,11 +8,12 @@ import type { ProductInput } from '../../src/shared/inventory.ts';
 
 async function store() {
   const s = await setupStore();
-  await ok(s.api.call('auth.login', { code: '1234' }));
+  await ok(s.api.call('auth.login', { username: 'hosam', code: '1234' }));
   const cats = await ok(s.api.call('inv.saveCategory', { id: null, parentId: null, nameEn: 'T-shirts', nameAr: 'تيشيرتات', iconKey: 'tshirt', color: '#23408E', sortOrder: 0 }));
   const roles = await ok(s.api.call('roles.list', {}));
   await ok(s.api.call('users.create', { name: 'Omar', roleId: roles.find((r) => r.key === 'sales_rep')!.id, language: 'ar', commissionBp: 0, code: '5555' }));
   await ok(s.api.call('users.create', { name: 'Lina', roleId: roles.find((r) => r.key === 'manager')!.id, language: 'en', commissionBp: 0, code: '7777' }));
+  await oldStockLevels(s.api);
   return { ...s, categoryId: cats[0].id };
 }
 
@@ -116,7 +117,7 @@ test('adjustments are recorded as movements and cannot be edited', async () => {
 test('sales reps never see cost prices and need approval to add items', async () => {
   const { api, categoryId } = await store();
   await ok(api.call('inv.saveProduct', { id: null, product: tee(categoryId) }));
-  await ok(api.call('auth.login', { code: '5555' }));
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
   const list = await ok(api.call('inv.stock', {}));
   assert.equal(list.canSeeCost, false);
   assert.ok(list.rows.every((r) => r.costFils === null));
@@ -124,16 +125,16 @@ test('sales reps never see cost prices and need approval to add items', async ()
 
   const needs = await api.call('inv.saveProduct', { id: null, product: tee(categoryId, { nameEn: 'Polo' }) });
   assert.equal(!needs.ok && needs.error.code, 'approval_required');
-  const { id } = await ok(api.call('inv.saveProduct', { id: null, product: tee(categoryId, { nameEn: 'Polo', variants: [{ id: null, size: 'M', color: '', barcode: '', costFils: 9999, priceFils: 1000, reorderLevel: 0 }] }), approvalCode: '1234' }));
+  const { id } = await ok(api.call('inv.saveProduct', { id: null, product: tee(categoryId, { nameEn: 'Polo', variants: [{ id: null, size: 'M', color: '', barcode: '', costFils: 9999, priceFils: 1000, reorderLevel: 0 }] }), approvalCode: 'hosam:1234' }));
   // A rep cannot set cost, even with approval: new sizes start at cost 0 for the owner to fill in.
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   assert.equal((await ok(api.call('inv.product', { id }))).product.variants[0].costFils, 0);
 });
 
 test('a manager needs approval to change cost but not price', async () => {
   const { api, categoryId } = await store();
   const { id } = await ok(api.call('inv.saveProduct', { id: null, product: tee(categoryId) }));
-  await ok(api.call('auth.login', { code: '7777' }));
+  await ok(api.call('auth.login', { username: 'lina', code: '7777' }));
   const { product } = await ok(api.call('inv.product', { id }));
   const input = (change: (v: ProductInput['variants'][number]) => void): ProductInput => {
     const variants = product.variants.map((v) => ({ id: v.id, size: v.size, color: v.color, barcode: v.barcode, costFils: v.costFils ?? 0, priceFils: v.priceFils, reorderLevel: v.reorderLevel }));
@@ -143,20 +144,20 @@ test('a manager needs approval to change cost but not price', async () => {
   await ok(api.call('inv.saveProduct', { id, product: input((v) => (v.priceFils = 8000)) }));
   const cost = await api.call('inv.saveProduct', { id, product: input((v) => { v.priceFils = 8000; v.costFils = 3000; }) });
   assert.equal(!cost.ok && cost.error.code, 'approval_required');
-  await ok(api.call('inv.saveProduct', { id, product: input((v) => { v.priceFils = 8000; v.costFils = 3000; }), approvalCode: '1234' }));
+  await ok(api.call('inv.saveProduct', { id, product: input((v) => { v.priceFils = 8000; v.costFils = 3000; }), approvalCode: 'hosam:1234' }));
   assert.equal((await ok(api.call('inv.product', { id }))).product.variants[0].costFils, 3000);
 });
 
 test('privacy view cannot see costs or change inventory', async () => {
   const { api, categoryId } = await store();
   await ok(api.call('inv.saveProduct', { id: null, product: tee(categoryId) }));
-  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
-  await ok(api.call('auth.login', { code: '2468' }));
-  const list = await ok(api.call('inv.stock', {}));
-  assert.ok(list.rows.every((r) => r.costFils === null));
-  const r = await api.call('inv.saveProduct', { id: null, product: tee(categoryId, { nameEn: 'X' }), approvalCode: '1234' });
+  await ok(api.call('summary.save', { password: 'summary-pass-1' }));
+  await ok(api.call('auth.login', { username: 'hae004', code: 'summary-pass-1' }));
+  const list = await api.call('inv.stock', {});
+  assert.equal(!list.ok && list.error.code, 'denied', 'no item lists in the summary view');
+  const r = await api.call('inv.saveProduct', { id: null, product: tee(categoryId, { nameEn: 'X' }), approvalCode: 'hosam:1234' });
   assert.equal(!r.ok && r.error.code, 'denied');
-  const e = await api.call('inv.exportCsv', { approvalCode: '1234' });
+  const e = await api.call('inv.exportCsv', { approvalCode: 'hosam:1234' });
   assert.equal(!e.ok && e.error.code, 'denied');
 });
 
@@ -234,9 +235,9 @@ test('staff who cannot see costs can receive stock without changing the average 
   const { api, categoryId } = await store();
   const { id } = await ok(api.call('inv.saveProduct', { id: null, product: tee(categoryId) }));
   const v = (await ok(api.call('inv.product', { id }))).product.variants[0];
-  await ok(api.call('auth.login', { code: '5555' }));
-  await ok(api.call('inv.receive', { supplierId: null, reference: '', notes: '', lines: [{ variantId: v.id, qty: 10, unitCostFils: 0 }], approvalCode: '1234' }));
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
+  await ok(api.call('inv.receive', { supplierId: null, reference: '', notes: '', lines: [{ variantId: v.id, qty: 10, unitCostFils: 0 }], approvalCode: 'hosam:1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   const after = (await ok(api.call('inv.product', { id }))).product.variants[0];
   assert.equal(after.qtyOnHand, 20);
   assert.equal(after.costFils, 4000);
@@ -258,7 +259,7 @@ test('import needs price permission to change prices of existing items', async (
   const manager = roles.find((r) => r.key === 'manager')!;
   await ok(api.call('roles.setLevel', { roleId: manager.id, action: 'inventory.import', level: 'allowed' }));
   await ok(api.call('roles.setLevel', { roleId: manager.id, action: 'product.edit_price', level: 'denied' }));
-  await ok(api.call('auth.login', { code: '7777' }));
+  await ok(api.call('auth.login', { username: 'lina', code: '7777' }));
   const r = await api.call('inv.importApply', { csv: 'barcode,name_en,category,price\n6291041500213,Basic tee,T-shirts,1\n' });
   assert.equal(!r.ok && r.error.code, 'denied');
   // Same price: nothing to approve.
@@ -283,7 +284,7 @@ test('generated barcodes are valid, unique and not already used', async () => {
     assert.ok(isValidEan13(c));
     assert.equal(await ok(api.call('inv.findBarcode', { barcode: c })), null);
   }
-  await ok(api.call('auth.login', { code: '5555' }));
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
   const rep = await ok(api.call('inv.generateBarcodes', { count: 1 }));
   assert.equal(rep.length, 1, 'reps may add items with approval, so they may generate barcodes');
 });

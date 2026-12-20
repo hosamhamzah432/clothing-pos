@@ -1,3 +1,4 @@
+import { dotsForPaper } from '../../shared/receipt.ts';
 // ESC/POS commands for thermal receipt printers. Receipts are sent as a black-and-white image
 // ("raster"), so Arabic and any font print correctly on every printer, whatever code pages it has.
 
@@ -77,6 +78,6 @@ export function receiptJob(img: MonoImage, opts: { copies: number; cut: boolean;
 }
 
 /** Printer dots across the paper at 203 dpi (8 dots per mm). */
-export function dotsWide(paperWidthMm: 80 | 58): number {
-  return paperWidthMm === 80 ? 576 : 384;
+export function dotsWide(paperWidthMm: number): number {
+  return dotsForPaper(paperWidthMm);
 }

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react';
-import { ACTIONS, ACTION_GROUPS, LEVELS, type ActionKey, type Level } from '../../../shared/permissions.ts';
+import { ACTIONS, ACTION_GROUPS, LEVELS, OWNER_ONLY_ACTIONS, type ActionKey, type Level } from '../../../shared/permissions.ts';
 import type { RoleRow } from '../../../shared/types.ts';
 import { useApp } from '../../AppContext.tsx';
 import { Field } from '../../components/Field.tsx';
@@ -91,7 +91,8 @@ export function PermissionsTab() {
                 <tr className="matrix-group">
                   <th colSpan={editable.length + 1}>{t(`group.${g}` as MessageKey)}</th>
                 </tr>
-                {ACTIONS.filter((a) => a.group === g).map((a) => (
+                {/* Payroll and the summary account are the owner's alone: nothing to choose for other roles. */}
+                {ACTIONS.filter((a) => a.group === g && !OWNER_ONLY_ACTIONS.has(a.key)).map((a) => (
                   <tr key={a.key}>
                     <td className="matrix-action">{t(`actions.${a.key}` as MessageKey)}</td>
                     {editable.map((r) => (

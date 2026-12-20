@@ -7,7 +7,8 @@ import { useApp } from '../../AppContext.tsx';
 import { Field } from '../../components/Field.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { MoneyInput } from '../../components/MoneyInput.tsx';
-import { buildLabelsHtml, type LabelFormat } from './LabelsTab.tsx';
+import { printLabels } from './LabelsTab.tsx';
+import { LabelSetupFields, useLabelSetup } from './labelSetup.tsx';
 
 interface Entry {
   code: string;
@@ -19,7 +20,7 @@ function labelRow(code: string, title: string, subtitle: string, priceFils: numb
   return {
     variantId: 0, productId: 0, categoryId: 0, nameEn: title, nameAr: title, type: '', brand: '',
     size: subtitle, color: '', barcode: code, costFils: null, priceFils: priceFils ?? 0,
-    qtyOnHand: 0, reorderLevel: 0, isActive: true,
+    qtyOnHand: 0, qtyOutside: 0, reorderLevel: 0, isActive: true,
   };
 }
 
@@ -37,7 +38,7 @@ export function GeneratorTab({ canGenerate }: { canGenerate: boolean }) {
   const [price, setPrice] = useState<number | null>(null);
   const [copies, setCopies] = useState('1');
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [format, setFormat] = useState<LabelFormat>('sheet');
+  const label = useLabelSetup();
   const [labelLang, setLabelLang] = useState<Language>(language);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,19 +67,20 @@ export function GeneratorTab({ canGenerate }: { canGenerate: boolean }) {
 
   const print = async () => {
     const storeName = (labelLang === 'ar' ? status.settings.store.nameAr : status.settings.store.name) || status.settings.store.name;
-    const html = buildLabelsHtml(
-      entries.map((e) => ({ row: labelRow(e.code, title, subtitle, price), copies: Math.min(Number(e.copies) || 0, 500) })),
-      {
-        format,
-        showPrice,
-        showName: Boolean(title.trim()),
-        language: labelLang,
-        storeName,
-        price: (f) => formatMoney(f, status.settings.region.currency, { language: labelLang }),
-      },
-    );
     try {
-      await run('labels.print', { html });
+      await printLabels(
+        run,
+        entries.map((e) => ({ row: labelRow(e.code, title, subtitle, price), copies: Math.min(Number(e.copies) || 0, 500) })),
+        {
+          showPrice,
+          showName: Boolean(title.trim()),
+          language: labelLang,
+          storeName,
+          price: (f) => formatMoney(f, status.settings.region.currency, { language: labelLang }),
+        },
+        label.setup,
+      );
+      toast(t('lbl.sent'), 'success');
     } catch {
       /* shown as a toast */
     }
@@ -138,13 +140,7 @@ export function GeneratorTab({ canGenerate }: { canGenerate: boolean }) {
           <Field label={`${t('gen.price')} (${t('common.optional')})`}>
             <MoneyInput value={price} onChange={setPrice} />
           </Field>
-          <Field label={t('lbl.format')}>
-            <select className="input" value={format} onChange={(e) => setFormat(e.target.value as LabelFormat)}>
-              <option value="sheet">{t('lbl.sheet')}</option>
-              <option value="roll50">{t('lbl.roll50')}</option>
-              <option value="roll40">{t('lbl.roll40')}</option>
-            </select>
-          </Field>
+          <LabelSetupFields {...label} />
           <Field label={t('lbl.language')}>
             <select className="input" value={labelLang} onChange={(e) => setLabelLang(e.target.value as Language)}>
               <option value="en">{t('common.english')}</option>
@@ -156,7 +152,13 @@ export function GeneratorTab({ canGenerate }: { canGenerate: boolean }) {
 
       <aside className="panel gen-side">
         <h3 className="sub-heading">{t('gen.preview')}</h3>
-        <div className={`label-preview label-${format}`} dir={labelLang === 'ar' ? 'rtl' : 'ltr'}>
+        <div
+          className="label-preview"
+          dir={labelLang === 'ar' ? 'rtl' : 'ltr'}
+          style={label.setup.format === 'sheet'
+            ? { width: 280, height: 148, padding: '8px 12px' }
+            : { width: Math.round(label.setup.widthMm * 5), height: Math.round(label.setup.heightMm * 5), padding: '7px 11px', maxWidth: '100%' }}
+        >
           <div className="lp-name">{title || (labelLang === 'ar' ? status.settings.store.nameAr || status.settings.store.name : status.settings.store.name)}</div>
           <div className="lp-sub">{subtitle}</div>
           <div className="lp-bars" dangerouslySetInnerHTML={{ __html: previewSvg }} />
@@ -185,7 +187,7 @@ export function GeneratorTab({ canGenerate }: { canGenerate: boolean }) {
             ))}
           </ul>
         )}
-        <button type="button" className="btn btn-primary btn-block" disabled={total === 0} onClick={() => void print()}>
+        <button type="button" className="btn btn-primary btn-block" disabled={total === 0 || !label.sizeOk} onClick={() => void print()}>
           {t('gen.print', { count: num(total) })}
         </button>
       </aside>

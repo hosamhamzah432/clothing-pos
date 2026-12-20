@@ -10,7 +10,7 @@ process.env.TZ = 'Asia/Amman';
 async function store() {
   const s = await setupStore();
   const { api, db } = s;
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   const cats = await ok(api.call('inv.saveCategory', { id: null, parentId: null, nameEn: 'Shirts', nameAr: 'قمصان', iconKey: 'shirt', color: '#23408E', sortOrder: 0 }));
   await ok(api.call('inv.saveProduct', { id: null, product: { categoryId: cats[0].id, nameEn: 'Oxford shirt', nameAr: 'قميص', type: '', brand: '', supplierId: null, notes: '',
     variants: [{ id: null, size: 'M', color: 'Blue', barcode: '1000000000009', costFils: 7000, priceFils: 16000, reorderLevel: 0, openingQty: 20 }] } }));
@@ -104,24 +104,14 @@ test('stock: count shortages and write-offs are flagged and valued at cost', asy
   assert.equal(r.summary.stockLossFils, 35000);
 });
 
-test('alarms: wrong codes and the duress code are flagged, but never inside a duress session', async () => {
+test('alarms: wrong PINs are flagged', async () => {
   const { api, db } = await store();
-  await ok(api.call('special.save', { kind: 'duress', code: '9111', enabled: true }));
   await ok(api.call('auth.logout', undefined));
-  for (let i = 0; i < 6; i++) await api.call('auth.login', { code: '0000' });
+  for (let i = 0; i < 6; i++) await api.call('auth.login', { username: 'hosam', code: '0000' });
   // The till is now locked for a while; a fresh start of the app (same database) can sign in again.
   const api2 = new Api(db, fakePlatform);
-  await ok(api2.call('auth.login', { code: '9111' }));
-  const underDuress = await ok(api2.call('checks.report', { range: range() }));
-  assert.ok(!underDuress.flags.some((f) => f.kind === 'duress' || f.kind === 'failed_codes'), 'nothing hints at the alarm');
-  for (const kind of ['duress', ['duress']]) {
-    const alarm = await api2.call('checks.review', { kind: kind as string, refId: 1, note: '', range: range() });
-    assert.ok(!alarm.ok, 'the alarm can’t be marked as seen from a duress session');
-  }
-
-  await ok(api2.call('auth.login', { code: '1234' }));
+  await ok(api2.call('auth.login', { username: 'hosam', code: '1234' }));
   const owner = await ok(api2.call('checks.report', { range: range() }));
-  assert.ok(owner.flags.some((f) => f.kind === 'duress'));
   assert.ok(owner.flags.some((f) => f.kind === 'failed_codes'));
 });
 
@@ -146,13 +136,13 @@ test('marking as checked, permissions and export', async () => {
   assert.match(String(saved[0].data), /Cash short/);
   assert.match(String(saved[0].data), /Paid the supplier/);
 
-  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
-  await ok(api.call('auth.login', { code: '2468' }));
+  await ok(api.call('summary.save', { password: 'summary-pass-1' }));
+  await ok(api.call('auth.login', { username: 'hae004', code: 'summary-pass-1' }));
   const priv = await api.call('checks.report', { range: range() });
   assert.equal(!priv.ok && priv.error.code, 'denied', 'the privacy view can’t see real cash counts');
-  await ok(api.call('auth.login', { code: '7777' }));
+  await ok(api.call('auth.login', { username: 'lina', code: '7777' }));
   assert.ok((await ok(api.call('checks.report', { range: range() }))).flags.length, 'managers see checks');
-  await ok(api.call('auth.login', { code: '5555' }));
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
   const rep = await api.call('checks.report', { range: range() });
   assert.equal(!rep.ok && rep.error.code, 'denied', 'sales reps don’t');
 });

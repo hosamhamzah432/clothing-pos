@@ -118,9 +118,9 @@ function PhoneServer() {
       setBusy(false);
     }
   };
-  const addPhone = async () => {
+  const addPhone = async (address?: string) => {
     try {
-      setPairing(await run('remote.pair', {}));
+      setPairing(await run('remote.pair', { address: address ?? null }));
     } catch {
       /* shown as a toast */
     }
@@ -142,6 +142,7 @@ function PhoneServer() {
     );
   }
   const address = st.addresses[0];
+  const shopAddress = st.addresses.find((a) => a !== st.tailscale);
   const errorText = st.error === 'port_in_use' ? t('rm.err.port_in_use', { port: String(st.port) }) : st.error ? t('rm.err.start_failed') : null;
 
   return (
@@ -171,8 +172,12 @@ function PhoneServer() {
           <>
             <dl className="figures backup-facts">
               <div>
+                <dt>{t('rm.anywhere')}</dt>
+                <dd>{st.tailscale ? <code className="path" dir="ltr">https://{st.tailscale}:{st.port}</code> : <span className="muted">{t('rm.tsOff')}</span>}</dd>
+              </div>
+              <div>
                 <dt>{t('rm.address')}</dt>
-                <dd>{address ? <code className="path" dir="ltr">https://{address}:{st.port}</code> : t('rm.noNetwork')}</dd>
+                <dd>{shopAddress ? <code className="path" dir="ltr">https://{shopAddress}:{st.port}</code> : t('rm.noNetwork')}</dd>
               </div>
               {st.fingerprint && (
                 <div>
@@ -193,7 +198,10 @@ function PhoneServer() {
               <h2>{t('rm.phones')}</h2>
               <p className="muted">{t('rm.who')}</p>
             </div>
-            <button type="button" className="btn btn-primary" disabled={!address} onClick={() => void addPhone()}><Icon name="plus" size={18} />{t('rm.addPhone')}</button>
+            <div className="toolbar">
+              {st.tailscale && shopAddress && <button type="button" className="btn" onClick={() => void addPhone(shopAddress)}>{t('rm.addShopOnly')}</button>}
+              <button type="button" className="btn btn-primary" disabled={!address} onClick={() => void addPhone()}><Icon name="plus" size={18} />{st.tailscale ? t('rm.addAnywhere') : t('rm.addPhone')}</button>
+            </div>
           </header>
           {st.devices.filter((d) => !d.revoked).length === 0 ? (
             <p className="muted">{t('rm.noPhones')}</p>
@@ -210,9 +218,11 @@ function PhoneServer() {
               </tbody>
             </table>
           )}
-          <p className="field-hint">{t('rm.away')} {t('rm.guestWifi')}</p>
+          <p className="field-hint">{st.tailscale ? t('rm.tsReady') : t('rm.away')} {t('rm.guestWifi')}</p>
         </section>
       )}
+
+      {st.running && <TailscaleGuide on={st.tailscale !== null} port={st.port} />}
 
       {pairing && (
         <PairDialog
@@ -250,7 +260,35 @@ function PairDialog({ info, fingerprint, onClose }: { info: PairingInfo; fingerp
           <li>{t('rm.step4')}</li>
         </ol>
       </div>
-      <p className="field-hint">{t('rm.expires', { time: until })}</p>
+      <p className="field-hint">{info.anywhere ? t('rm.pairAnywhere') : t('rm.pairShop')} {t('rm.expires', { time: until })}</p>
     </Modal>
+  );
+}
+
+/** Step by step: Tailscale lets the phones reach the till from anywhere, without opening the shop's router. */
+function TailscaleGuide({ on, port }: { on: boolean; port: number }) {
+  const { t, num } = useApp();
+  const [open, setOpen] = useState(!on);
+  return (
+    <section className="panel">
+      <header className="panel-head panel-head-row">
+        <div>
+          <h2>{t('rm.tsTitle')}</h2>
+          <p className="muted">{on ? t('rm.tsOn') : t('rm.tsWhy')}</p>
+        </div>
+        <button type="button" className="btn btn-sm" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? t('rm.tsHide') : t('rm.tsShow')}</button>
+      </header>
+      {open && (
+        <ol className="guide-steps">
+          <li>{t('rm.ts1')}</li>
+          <li>{t('rm.ts2')}</li>
+          <li>{t('rm.ts3')}</li>
+          <li>{t('rm.ts4')}</li>
+          <li>{t('rm.ts5', { port: num(port) })}</li>
+          <li>{t('rm.ts6')}</li>
+        </ol>
+      )}
+      <p className="field-hint">{t('rm.tsSafe')}</p>
+    </section>
   );
 }

@@ -11,7 +11,7 @@ process.env.TZ = 'Asia/Amman';
 async function store() {
   const s = await setupStore();
   const { api, db } = s;
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   const cats = await ok(api.call('inv.saveCategory', { id: null, parentId: null, nameEn: 'Shirts', nameAr: 'قمصان', iconKey: 'shirt', color: '#23408E', sortOrder: 0 }));
   await ok(api.call('inv.saveProduct', { id: null, product: { categoryId: cats[0].id, nameEn: 'Oxford shirt', nameAr: 'قميص', type: '', brand: '', supplierId: null, notes: '',
     variants: [
@@ -115,30 +115,31 @@ test('report access: reps need approval, profit and staff follow permissions, pr
   await ok(api.call('shift.open', { openingCashFils: 0 }));
   await ok(api.call('sale.complete', { sale: sale([line(m, 2)], [{ method: 'card', amountFils: 32000 }]), tokens: [] }));
   const range = { from: today(), to: today() };
-  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
+  await ok(api.call('summary.save', { password: 'summary-pass-1' }));
 
-  await ok(api.call('auth.login', { code: '5555' }));
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
   const rep = await api.call('report.sales', { range });
   assert.equal(!rep.ok && rep.error.code, 'approval_required');
-  const approved = await ok(api.call('report.sales', { range, approvalCode: '1234' }));
+  const approved = await ok(api.call('report.sales', { range, approvalCode: 'hosam:1234' }));
   assert.equal(approved.summary.grossProfitFils, null, 'reps don’t see profit');
   assert.equal(approved.byRep, null);
   const exp = await api.call('report.export', { kind: 'sales', format: 'csv', range, language: 'en' });
   assert.equal(!exp.ok && exp.error.code, 'denied');
 
-  await ok(api.call('auth.login', { code: '7777' }));
+  await ok(api.call('auth.login', { username: 'lina', code: '7777' }));
   const mgr = await ok(api.call('report.sales', { range }));
   assert.equal(mgr.summary.grossProfitFils, null, 'managers need the profit permission');
   assert.ok(mgr.byRep);
 
-  await ok(api.call('auth.login', { code: '2468' }));
-  const p = await ok(api.call('report.sales', { range }));
-  assert.equal(p.scaled, true);
-  assert.equal(p.summary.netFils, Math.round(32000 * 0.3));
-  assert.equal(p.summary.itemsSold, 1, 'counts are scaled too (2 × 30% → 1)');
-  assert.equal(p.summary.avgSaleFils, 32000, 'averages are ratios and stay as they are');
-  const pe = await api.call('report.export', { kind: 'sales', format: 'pdf', range, language: 'en', approvalCode: '1234' });
-  assert.equal(!pe.ok && pe.error.code, 'denied', 'nothing leaves the till in privacy view');
+  await ok(api.call('auth.login', { username: 'hae004', code: 'summary-pass-1' }));
+  const full = await api.call('report.sales', { range });
+  assert.equal(!full.ok && full.error.code, 'denied', 'the summary view has no item reports');
+  const p = await ok(api.call('summary.view', { range }));
+  assert.equal(p.netFils, Math.round(32000 * 0.3));
+  assert.equal(p.salesFils, Math.round(32000 * 0.3));
+  assert.ok(!('salesCount' in p) && !('byCategory' in p) && !('topItems' in p), 'no counts or items');
+  const pe = await api.call('report.export', { kind: 'sales', format: 'pdf', range, language: 'en', approvalCode: 'hosam:1234' });
+  assert.equal(!pe.ok && pe.error.code, 'denied', 'nothing leaves the till in the summary view');
 });
 
 test('expenses: add, pay from the till, edit, delete; reports subtract them', async () => {
@@ -184,10 +185,10 @@ test('expenses: add, pay from the till, edit, delete; reports subtract them', as
   assert.equal(db.get<{ n: number }>("SELECT COUNT(*) AS n FROM audit_log WHERE action_key LIKE 'expense.%'")!.n, 5);
 
   // Reps may add an expense only with approval; it records who approved.
-  await ok(api.call('auth.login', { code: '5555' }));
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
   const repTry = await api.call('expense.save', { expense: { categoryId: bags.id, amountFils: 500, paidOn: day, method: 'cash', payee: '', note: '' } });
   assert.equal(!repTry.ok && repTry.error.code, 'approval_required');
-  const repOk = await ok(api.call('expense.save', { expense: { categoryId: bags.id, amountFils: 500, paidOn: day, method: 'cash', payee: '', note: '' }, approvalCode: '1234' }));
+  const repOk = await ok(api.call('expense.save', { expense: { categoryId: bags.id, amountFils: 500, paidOn: day, method: 'cash', payee: '', note: '' }, approvalCode: 'hosam:1234' }));
   assert.ok(db.get<{ approver_id: number }>('SELECT approver_id FROM expenses WHERE id = ?', repOk.id)!.approver_id);
   const repDel = await api.call('expense.delete', { id: repOk.id, reason: '' });
   assert.equal(!repDel.ok && repDel.error.code, 'denied');
@@ -307,33 +308,28 @@ test('deleting a till expense puts the cash back while its shift is open', async
   assert.equal((await ok(api.call('shift.report', {}))).expectedCashFils, 95000);
 });
 
-test('the expense list is only for people fully allowed; privacy view gets scaled amounts', async () => {
+test('the expense list is only for people fully allowed; the summary view gets reduced totals without payroll', async () => {
   const { api } = await store();
   const rent = (await ok(api.call('expense.categories', undefined))).find((c) => c.icon === 'rent')!;
   await ok(api.call('expense.save', { expense: { categoryId: rent.id, amountFils: 900000, paidOn: today(), method: 'bank', payee: 'Landlord', note: '' } }));
-  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
+  const salaries = (await ok(api.call('expense.categories', undefined))).find((c) => c.icon === 'salary')!;
+  await ok(api.call('expense.save', { expense: { categoryId: salaries.id, amountFils: 300000, paidOn: today(), method: 'bank', payee: 'Omar', note: 'entered before Payroll' } }));
+  await ok(api.call('summary.save', { password: 'summary-pass-1' }));
 
-  await ok(api.call('auth.login', { code: '5555' }));
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
   const rep = await api.call('expense.list', { from: today(), to: today() });
   assert.equal(!rep.ok && rep.error.code, 'denied', 'reps can add expenses with approval but not read salaries and rent');
   assert.ok((await ok(api.call('expense.categories', undefined))).length > 0, 'they still get the types to choose from');
 
-  await ok(api.call('auth.login', { code: '2468' }));
-  const p = await ok(api.call('expense.list', { from: today(), to: today() }));
-  assert.equal(p.rows[0].amountFils, 270000);
-  assert.equal(p.totalFils, 270000);
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
+  const people = await ok(api.call('payroll.people', undefined));
+  await ok(api.call('payroll.add', { entry: { userId: people.find((x) => x.name === 'Omar')!.id, period: today().slice(0, 7), amountFils: 400000, method: 'bank', paidOn: today(), note: '' } }));
+
+  await ok(api.call('auth.login', { username: 'hae004', code: 'summary-pass-1' }));
+  const list = await api.call('expense.list', { from: today(), to: today() });
+  assert.equal(!list.ok && list.error.code, 'denied');
+  const p = await ok(api.call('summary.view', { range: { from: today(), to: today() } }));
+  assert.equal(p.expensesFils, 270000, 'rent at 30%, and no payroll at all');
+  assert.deepEqual(p.expenses.map((e) => e.nameEn), ['Rent']);
 });
 
-test('under duress everything looks normal: real figures, and checks open without the alarm', async () => {
-  const { api, m } = await store();
-  await ok(api.call('shift.open', { openingCashFils: 0 }));
-  await ok(api.call('sale.complete', { sale: sale([line(m, 2)], [{ method: 'card', amountFils: 32000 }]), tokens: [] }));
-  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
-  await ok(api.call('special.save', { kind: 'duress', code: '9111', enabled: true }));
-  await ok(api.call('auth.login', { code: '9111' }));
-  const r = await ok(api.call('report.sales', { range: { from: today(), to: today() } }));
-  assert.equal(r.summary.netFils, 32000, 'reduced figures would give the owner away (the X report shows real ones)');
-  assert.equal(r.scaled, false);
-  const checks = await ok(api.call('checks.report', { range: { from: today(), to: today() } }));
-  assert.ok(!checks.flags.some((f) => f.kind === 'duress'));
-});

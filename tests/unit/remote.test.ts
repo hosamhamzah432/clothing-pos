@@ -55,15 +55,15 @@ async function setup() {
   const remote = new RemoteServer({ db, staticDir, now, addresses: () => ['127.0.0.1'], makeApi: () => new Api(db, fakePlatform, { now, device: 'remote' }) });
   const api = new Api(db, { ...fakePlatform, remote }, { now });
   await ok(api.call('setup.run', SETUP));
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   const roles = await ok(api.call('roles.list', {}));
   await ok(api.call('users.create', { name: 'Omar', roleId: roles.find((r) => r.key === 'sales_rep')!.id, language: 'ar', commissionBp: 0, code: '5555' }));
   await ok(api.call('users.create', { name: 'Lina', roleId: roles.find((r) => r.key === 'manager')!.id, language: 'en', commissionBp: 0, code: '7777' }));
   // The owner lets managers use phones; each person sets their own phone PIN at the till.
   await ok(api.call('roles.setLevel', { roleId: roles.find((r) => r.key === 'manager')!.id, action: 'remote.view', level: 'allowed' }));
-  await ok(api.call('auth.login', { code: '7777' }));
+  await ok(api.call('auth.login', { username: 'lina', code: '7777' }));
   await ok(api.call('remote.setMyPin', { pin: '777001' }));
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   await ok(api.call('remote.setMyPin', { pin: '246813' }));
   await ok(api.call('remote.configure', { enabled: true, port: 0 }));
   const port = remote.port;
@@ -109,7 +109,7 @@ test('phone access: pairing, signing in, read-only methods, revoking', async (t)
   const expired = await ok(s.api.call('remote.pair', {}));
   s.tick(11 * 60_000);
   assert.equal((await request(s.port, 'GET', new URL(expired.url).pathname)).status, 410, 'links expire');
-  await ok(s.api.call('auth.login', { code: '1234' })); // the till locked itself while we waited
+  await ok(s.api.call('auth.login', { username: 'hosam', code: '1234' })); // the till locked itself while we waited
 
   // Other sites can't call it.
   const csrf = await request(s.port, 'POST', '/api', { cookie, body: { method: 'app.status' }, headers: { Origin: 'https://evil.example' } });
@@ -117,7 +117,7 @@ test('phone access: pairing, signing in, read-only methods, revoking', async (t)
 
   assert.equal((await s.call(cookie, 'phone.today')).error.code, 'not_signed_in');
   assert.equal((await s.call(cookie, 'session.touch')).error.code, 'not_signed_in', 'nothing keeps a sign-in alive but signing in');
-  assert.equal((await s.call(cookie, 'auth.login', { code: '1234' })).error.code, 'denied', 'till codes are never typed on a phone');
+  assert.equal((await s.call(cookie, 'auth.login', { username: 'hosam', code: '1234' })).error.code, 'denied', 'till codes are never typed on a phone');
   const people = (await s.call(cookie, 'phone.people')).data as { name: string }[];
   assert.deepEqual(people.map((p) => p.name), ['Hosam', 'Lina'], 'only people with phone access and a PIN are listed');
   assert.equal((await s.signIn(cookie, 'Hosam', '1234')).error.code, 'invalid_code', 'a till code is not a phone PIN');
@@ -195,7 +195,7 @@ test('phone PINs: 6–8 digits, not your own till code, only for people allowed 
   assert.equal((await s.api.call('remote.setMyPin', { pin: '1234' })).ok, false, 'too short');
   // Two people may pick the same PIN: each PIN is only ever compared with its own person's.
   assert.ok((await s.api.call('remote.setMyPin', { pin: '777001' })).ok);
-  await ok(s.api.call('auth.login', { code: '5555' }));
+  await ok(s.api.call('auth.login', { username: 'omar', code: '5555' }));
   const rep = await s.api.call('remote.setMyPin', { pin: '555500' });
   assert.equal(!rep.ok && rep.error.code, 'denied');
 });
@@ -215,7 +215,7 @@ test('QR links stop working when phone access is turned off, or the window is cl
 test('privacy and duress codes don’t open anything on a phone', async (t) => {
   const s = await setup();
   t.after(() => s.remote.stop());
-  await ok(s.api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
+  await ok(s.api.call('summary.save', { password: 'summary-pass-1' }));
   const { cookie } = await s.pairPhone();
   // Special codes are till codes: they never work on a phone.
   assert.equal((await s.signIn(cookie, 'Hosam', '2468')).error.code, 'invalid_code');
@@ -235,4 +235,44 @@ test('bad requests are refused without harm', async (t) => {
   assert.equal((await request(s.port, 'DELETE', '/api')).status, 405);
   const off = await ok(s.api.call('remote.configure', { enabled: false }));
   assert.equal(off.running, false);
+});
+
+test('with Tailscale on the till, pairing uses its address so the phone works outside the shop', async (t) => {
+  const db = memoryDb();
+  let addresses = ['127.0.0.1'];
+  const staticDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hfpos-phone-'));
+  fs.writeFileSync(path.join(staticDir, 'phone.html'), '<!doctype html>');
+  const remote = new RemoteServer({ db, staticDir, addresses: () => addresses, makeApi: () => new Api(db, fakePlatform, { device: 'remote' }) });
+  t.after(() => remote.stop());
+  const api = new Api(db, { ...fakePlatform, remote });
+  await ok(api.call('setup.run', SETUP));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
+  await ok(api.call('remote.configure', { enabled: true, port: 0 }));
+  const first = await ok(api.call('remote.status', {}));
+  assert.equal(first.tailscale, null);
+  assert.equal((await ok(api.call('remote.pair', {}))).anywhere, false);
+
+  // Tailscale is installed: the till now has a 100.x address as well.
+  addresses = ['100.101.7.9', '127.0.0.1'];
+  const info = await ok(api.call('remote.pair', {}));
+  assert.equal(info.anywhere, true);
+  assert.match(info.url, /^https:\/\/100\.101\.7\.9:/);
+  const after = await ok(api.call('remote.status', {}));
+  assert.equal(after.tailscale, '100.101.7.9');
+  assert.notEqual(after.fingerprint, first.fingerprint, 'a new certificate names the Tailscale address');
+  // The new certificate is served straight away.
+  const served = await new Promise<string>((resolve, reject) => {
+    const req = https.request({ host: '127.0.0.1', port: remote.port, path: '/', rejectUnauthorized: false }, (res) => {
+      const cert = (res.socket as import('node:tls').TLSSocket).getPeerCertificate();
+      res.resume();
+      resolve(String(cert.fingerprint256).replace(/:/g, '').toLowerCase());
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  assert.equal(served, String(after.fingerprint).replace(/:/g, '').toLowerCase());
+  const shopOnly = await ok(api.call('remote.pair', { address: '127.0.0.1' }));
+  assert.equal(shopOnly.anywhere, false);
+  const gone = await api.call('remote.pair', { address: '8.8.8.8' });
+  assert.equal(!gone.ok && gone.error.code, 'invalid_input');
 });

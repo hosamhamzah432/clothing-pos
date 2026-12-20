@@ -98,7 +98,7 @@ test('hidden blocks are left out', () => {
 async function storeWithSale() {
   const s = await setupStore();
   const { api } = s;
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   const roles = await ok(api.call('roles.list', {}));
   await ok(api.call('users.create', { name: 'Omar', roleId: roles.find((r) => r.key === 'sales_rep')!.id, language: 'ar', commissionBp: 0, code: '5555' }));
   await ok(api.call('settings.update', { key: 'printer', value: { ...(await ok(api.call('app.status', undefined))).settings.printer, transport: 'network', host: '127.0.0.1', port: 9100 } }));
@@ -124,7 +124,7 @@ test('the first receipt is free and opens the drawer for cash; copies are reprin
   assert.ok(printed[1].html.includes('(نسخة)'), 'the copy is marked (receipts default to Arabic)');
 
   const r2 = await sale();
-  await ok(api.call('auth.login', { code: '5555' }));
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
   const rep = await api.call('print.sale', { saleId: r2.id, receipt: true });
   assert.equal(!rep.ok && rep.error.code, 'approval_required', 'someone else’s receipt is a reprint');
 });
@@ -133,15 +133,15 @@ test('old sales are always copies; privacy view cannot print sales', async () =>
   const { api, sale, clock } = await storeWithSale();
   const r = await sale();
   clock.advance(6 * 60_000);
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   printed.length = 0;
   drawerPulses.length = 0;
   const later = await ok(api.call('print.sale', { saleId: r.id, receipt: false }));
   assert.equal(later.drawer, false, 'an old sale never opens the drawer');
   await ok(api.call('print.sale', { saleId: r.id, receipt: true }));
   assert.ok(printed[0].html.includes('(نسخة)'));
-  await ok(api.call('special.save', { kind: 'privacy', code: '2468', enabled: true, config: { displayPct: 30 } }));
-  await ok(api.call('auth.login', { code: '2468' }));
+  await ok(api.call('summary.save', { password: 'summary-pass-1' }));
+  await ok(api.call('auth.login', { username: 'hae004', code: 'summary-pass-1' }));
   const p = await api.call('print.sale', { saleId: r.id, receipt: true });
   assert.equal(!p.ok && p.error.code, 'denied');
   const pdf = await api.call('print.salePdf', { saleId: r.id });
@@ -173,7 +173,7 @@ test('refund slips show the store credit code; shift reports and tests print', a
 
 test('printer and receipt settings are validated', async () => {
   const { api } = await setupStore();
-  await ok(api.call('auth.login', { code: '1234' }));
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
   const st = (await ok(api.call('app.status', undefined))).settings;
   const noHost = await api.call('settings.update', { key: 'printer', value: { ...st.printer, transport: 'network', host: '' } });
   assert.equal(!noHost.ok && noHost.error.code, 'invalid_input');

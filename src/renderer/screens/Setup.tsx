@@ -7,7 +7,7 @@ export function Setup() {
   const { t, run, setStatus, setLanguage, language } = useApp();
   const [step, setStep] = useState<1 | 2>(1);
   const [store, setStore] = useState({ storeName: '', storeNameAr: '', phone: '', language: language as Language });
-  const [admin, setAdmin] = useState({ adminName: '', adminCode: '', confirm: '' });
+  const [admin, setAdmin] = useState({ adminName: '', adminUsername: '', adminCode: '', confirm: '' });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -22,7 +22,7 @@ export function Setup() {
     setError(null);
     setBusy(true);
     try {
-      setStatus(await run('setup.run', { ...store, adminName: admin.adminName, adminCode: admin.adminCode }));
+      setStatus(await run('setup.run', { ...store, adminName: admin.adminName, adminUsername: admin.adminUsername.trim() || undefined, adminCode: admin.adminCode }));
     } catch {
       /* shown as a toast */
     } finally {
@@ -86,6 +86,17 @@ export function Setup() {
             <>
               <Field label={t('setup.adminName')}>
                 <input className="input" value={admin.adminName} onChange={(e) => setAdmin({ ...admin, adminName: e.target.value })} autoFocus />
+              </Field>
+              <Field label={t('setup.adminUsername')} hint={t('setup.adminUsernameHint')}>
+                <input
+                  className="input"
+                  dir="auto"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  value={admin.adminUsername}
+                  placeholder={admin.adminName.trim().toLowerCase().replace(/\s+/g, '.')}
+                  onChange={(e) => setAdmin({ ...admin, adminUsername: e.target.value.replace(/\s/g, '').toLowerCase().slice(0, 30) })}
+                />
               </Field>
               <Field label={t('setup.adminCode')} hint={t('setup.adminCodeHint')}>
                 <CodeInput value={admin.adminCode} onChange={(v) => setAdmin({ ...admin, adminCode: v })} />

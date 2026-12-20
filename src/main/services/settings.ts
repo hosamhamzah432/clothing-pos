@@ -6,7 +6,7 @@ import { invalid } from './errors.ts';
 import { audit, type Actor } from './audit.ts';
 import { newSecret } from '../security/codes.ts';
 import { PAYMENT_METHODS, type PaymentMethod } from '../../shared/sales.ts';
-import { RECEIPT_BLOCK_TYPES, type ReceiptBlock } from '../../shared/receipt.ts';
+import { DRAWER_MODES, MAX_PAPER_MM, MIN_PAPER_MM, RECEIPT_BLOCK_TYPES, paperMm, type ReceiptBlock } from '../../shared/receipt.ts';
 
 const PUBLIC_KEYS: readonly SettingsKey[] = ['store', 'appearance', 'region', 'security', 'sales', 'printer', 'receipt'];
 const INTERNAL_PREFIX = '_';
@@ -33,6 +33,10 @@ export function getSettings(db: Db): AppSettings {
   }
   out.region.currency = { ...DEFAULT_SETTINGS.region.currency, ...out.region.currency };
   out.sales = { ...DEFAULT_SETTINGS.sales, ...out.sales };
+  // Settings saved before the drawer choice existed: a drawer that opened on cash now opens on every sale.
+  const storedPrinter = read<Partial<AppSettings['printer']>>(db, 'printer');
+  if (storedPrinter && storedPrinter.drawerMode === undefined) out.printer.drawerMode = storedPrinter.openDrawerOnCash === false ? 'never' : 'every';
+  out.printer.paperWidthMm = paperMm(out.printer.paperWidthMm);
   return out;
 }
 
@@ -104,7 +108,11 @@ function validate<K extends SettingsKey>(key: K, value: AppSettings[K]): AppSett
     case 'printer': {
       const v = value as AppSettings['printer'];
       if (!['none', 'driver', 'network', 'raw'].includes(v.transport)) throw invalid('Choose how the printer is connected.');
-      if (v.paperWidthMm !== 80 && v.paperWidthMm !== 58) throw invalid('Paper width must be 80 or 58 mm.');
+      const paper = Number(v.paperWidthMm);
+      if (!Number.isInteger(paper) || paper < MIN_PAPER_MM || paper > MAX_PAPER_MM) throw invalid(`Paper width must be a whole number from ${MIN_PAPER_MM} to ${MAX_PAPER_MM} mm.`);
+      const drawerMode = DRAWER_MODES.includes(v.drawerMode) ? v.drawerMode : 'every';
+      const drawerPort = String(v.drawerPort ?? '').trim().toUpperCase();
+      if (drawerPort && !/^COM\d{1,3}$/.test(drawerPort)) throw invalid('The drawer port must look like COM3 (or leave it empty).');
       const host = String(v.host ?? '').trim();
       if (v.transport === 'network' && !/^[a-zA-Z0-9.-]{1,253}$/.test(host)) throw invalid('Enter the printer’s IP address, e.g. 192.168.1.50.');
       const port = Number(v.port ?? 9100);
@@ -113,8 +121,8 @@ function validate<K extends SettingsKey>(key: K, value: AppSettings[K]): AppSett
       if (!Number.isInteger(copies) || copies < 1 || copies > 5) throw invalid('Copies must be 1 to 5.');
       return {
         transport: v.transport, printerName: String(v.printerName ?? '').slice(0, 200), host, port,
-        paperWidthMm: v.paperWidthMm, autoPrint: Boolean(v.autoPrint), copies,
-        openDrawerOnCash: Boolean(v.openDrawerOnCash), cut: Boolean(v.cut),
+        paperWidthMm: paper, autoPrint: Boolean(v.autoPrint), copies,
+        openDrawerOnCash: drawerMode !== 'never', drawerMode, drawerPort, cut: Boolean(v.cut),
       } as AppSettings[K];
     }
     case 'receipt': {

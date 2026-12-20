@@ -1,6 +1,6 @@
 import type { Db } from '../db/db.ts';
 import { NOW_SQL } from '../db/db.ts';
-import { ACTIONS, LEVELS, defaultLevel, isActionKey, type ActionKey, type Level } from '../../shared/permissions.ts';
+import { ACTIONS, LEVELS, OWNER_ONLY_ACTIONS, defaultLevel, isActionKey, type ActionKey, type Level } from '../../shared/permissions.ts';
 import type { RoleRow } from '../../shared/types.ts';
 import { AppError, invalid } from './errors.ts';
 import { audit, type Actor } from './audit.ts';
@@ -32,6 +32,7 @@ export function getRole(db: Db, roleId: number): RoleInfo | undefined {
 /** The level a role has for an action. Admin roles always have every action. */
 export function roleLevel(db: Db, role: RoleInfo, action: ActionKey): Level {
   if (role.isAdmin) return 'allowed';
+  if (OWNER_ONLY_ACTIONS.has(action)) return 'denied';
   const row = db.get<{ level: Level }>(
     'SELECT level FROM permissions WHERE role_id = ? AND action_key = ?',
     role.id,
@@ -131,6 +132,7 @@ export function setLevel(db: Db, actor: Actor, roleId: number, action: string, l
     const role = getRole(db, roleId);
     if (!role) throw new AppError('not_found', 'Role not found.');
     if (role.isAdmin) throw new AppError('conflict', 'The Admin role always has full access.');
+    if (OWNER_ONLY_ACTIONS.has(action)) throw new AppError('conflict', 'Only the owner can do this.');
     const before = roleLevel(db, role, action);
     db.run(
       `INSERT INTO permissions (role_id, action_key, level) VALUES (?, ?, ?)

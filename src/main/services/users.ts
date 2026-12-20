@@ -5,6 +5,7 @@ import { AppError, invalid } from './errors.ts';
 import { audit, type Actor } from './audit.ts';
 import { prepareCode } from './codes.ts';
 import { getRole } from './roles.ts';
+import { getSummaryAccount, normUsername } from './summary.ts';
 
 interface UserDbRow {
   id: number;
@@ -18,11 +19,12 @@ interface UserDbRow {
   commission_bp: number;
   is_active: number;
   last_login_at: string | null;
+  username: string;
 }
 
 const SELECT_USER = `
   SELECT u.id, u.name, u.role_id, r.key AS role_key, r.name_en AS role_name_en, r.name_ar AS role_name_ar,
-         r.is_admin, u.language, u.commission_bp, u.is_active, u.last_login_at
+         r.is_admin, u.language, u.commission_bp, u.is_active, u.last_login_at, u.username
     FROM users u JOIN roles r ON r.id = u.role_id`;
 
 function toRow(r: UserDbRow): UserRow {
@@ -38,6 +40,7 @@ function toRow(r: UserDbRow): UserRow {
     commissionBp: r.commission_bp,
     isActive: r.is_active === 1,
     lastLoginAt: r.last_login_at,
+    username: r.username,
   };
 }
 
@@ -60,6 +63,8 @@ function activeAdminCount(db: Db): number {
 
 export interface UserInput {
   name: string;
+  /** Optional: made from the name when left empty. */
+  username?: string;
   roleId: number;
   language: Language;
   commissionBp: number;
@@ -77,21 +82,40 @@ function clean(input: UserInput) {
   return { name, roleId: Number(input.roleId), language: input.language, commissionBp };
 }
 
+/** A sign-in name: lower case, no spaces. Must not clash with anyone else or the summary account. */
+function cleanUsername(db: Db, raw: string | undefined, name: string, exceptId?: number): string {
+  let u = normUsername(raw);
+  const auto = !u;
+  if (auto) u = name.trim().toLowerCase().replace(/\s+/g, '.').replace(/:/g, '').slice(0, 30) || 'user';
+  if (!/^[^\s:]{1,30}$/u.test(u)) throw invalid('Usernames are up to 30 characters, without spaces.');
+  const taken = (x: string) =>
+    !!db.get('SELECT 1 AS x FROM users WHERE lower(username) = ? AND id <> ?', x, exceptId ?? -1) || getSummaryAccount(db)?.username === x;
+  if (taken(u)) {
+    if (!auto) throw new AppError('code_taken', 'That username is already taken.');
+    let n = 2;
+    while (taken(`${u}${n}`)) n++;
+    u = `${u}${n}`;
+  }
+  return u;
+}
+
 export function createUser(db: Db, actor: Actor, input: UserInput & { code: string }): number {
   const v = clean(input);
   return db.tx(() => {
     if (!getRole(db, v.roleId)) throw invalid('Choose a role.');
     const { lookup, hash } = prepareCode(db, input.code);
+    const username = cleanUsername(db, input.username, v.name);
     const { lastInsertRowid: id } = db.run(
-      'INSERT INTO users (name, role_id, code_lookup, code_hash, language, commission_bp) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO users (name, username, role_id, code_lookup, code_hash, language, commission_bp) VALUES (?, ?, ?, ?, ?, ?, ?)',
       v.name,
+      username,
       v.roleId,
       lookup,
       hash,
       v.language,
       v.commissionBp,
     );
-    audit(db, actor, { action: 'user.create', entity: 'user', entityId: id, after: v });
+    audit(db, actor, { action: 'user.create', entity: 'user', entityId: id, after: { ...v, username } });
     return id;
   });
 }
@@ -107,9 +131,11 @@ export function updateUser(db: Db, actor: Actor, id: number, input: UserInput & 
     if (losingAdmin && activeAdminCount(db) <= 1) {
       throw new AppError('conflict', 'At least one active admin is required.');
     }
+    const username = input.username === undefined ? before.username : cleanUsername(db, input.username, v.name, id);
     db.run(
-      `UPDATE users SET name = ?, role_id = ?, language = ?, commission_bp = ?, is_active = ?, updated_at = ${NOW_SQL} WHERE id = ?`,
+      `UPDATE users SET name = ?, username = ?, role_id = ?, language = ?, commission_bp = ?, is_active = ?, updated_at = ${NOW_SQL} WHERE id = ?`,
       v.name,
+      username,
       v.roleId,
       v.language,
       v.commissionBp,
@@ -120,8 +146,8 @@ export function updateUser(db: Db, actor: Actor, id: number, input: UserInput & 
       action: 'user.update',
       entity: 'user',
       entityId: id,
-      before: { name: before.name, roleId: before.roleId, language: before.language, commissionBp: before.commissionBp, isActive: before.isActive },
-      after: { ...v, isActive: input.isActive },
+      before: { name: before.name, username: before.username, roleId: before.roleId, language: before.language, commissionBp: before.commissionBp, isActive: before.isActive },
+      after: { ...v, username, isActive: input.isActive },
     });
   });
 }

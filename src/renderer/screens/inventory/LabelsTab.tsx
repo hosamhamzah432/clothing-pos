@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import type { StockRow } from '../../../shared/inventory.ts';
+import { useEffect, useState } from 'react';
+import type { Category, StockRow } from '../../../shared/inventory.ts';
 import { barcodeSvg } from '../../../shared/barcodeSvg.ts';
 import { formatMoney } from '../../../shared/money.ts';
 import type { Language } from '../../../shared/types.ts';
@@ -8,24 +8,48 @@ import { Field } from '../../components/Field.tsx';
 import { Icon } from '../../components/Icon.tsx';
 import { ItemPicker } from './ItemPicker.tsx';
 import { localName, variantLabel } from './names.ts';
+import { LabelSetupFields, useLabelSetup, type LabelSetup } from './labelSetup.tsx';
 
-export type LabelFormat = 'sheet' | 'roll50' | 'roll40';
-type Format = LabelFormat;
+type LabelOpts = Omit<Parameters<typeof buildLabelsHtml>[1], 'setup'>;
+
+/**
+ * Prints labels. On a label printer roll with a printer chosen, each label is drawn here and sent
+ * straight to the printer in its own language (TSPL); A4 sheets go through the Windows printer driver.
+ */
+export function printLabels(run: ReturnType<typeof useApp>['run'], items: { row: StockRow; copies: number }[], opts: LabelOpts, setup: LabelSetup) {
+  const wanted = items.filter((i) => i.copies > 0);
+  if (setup.format === 'roll' && setup.printer && setup.method === 'direct') {
+    return run('labels.printDirect', {
+      printer: setup.printer,
+      widthMm: setup.widthMm,
+      heightMm: setup.heightMm,
+      gapMm: setup.gapMm,
+      flip: setup.flip,
+      labels: wanted.map((i) => ({ html: buildLabelsHtml([{ row: i.row, copies: 1 }], { ...opts, setup }), copies: i.copies })),
+    });
+  }
+  return run('labels.print', {
+    html: buildLabelsHtml(wanted, { ...opts, setup }),
+    printer: setup.printer || null,
+    pageMm: setup.format === 'sheet' ? null : { w: setup.widthMm, h: setup.heightMm },
+  });
+}
+
+export type { LabelFormat } from './labelSetup.tsx';
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-const FORMATS: Record<Format, { page: string; label: { w: number; h: number }; grid?: { cols: number; rows: number; padTop: number; padSide: number } }> = {
-  sheet: { page: 'A4', label: { w: 70, h: 37 }, grid: { cols: 3, rows: 8, padTop: 0.5, padSide: 0 } },
-  roll50: { page: '50mm 30mm', label: { w: 50, h: 30 } },
-  roll40: { page: '40mm 25mm', label: { w: 40, h: 25 } },
-};
+/** The A4 sticker sheet: 3 × 8 labels of 70 × 37 mm. */
+const SHEET = { w: 70, h: 37, cols: 3, padTop: 0.5 };
 
 export function buildLabelsHtml(
   items: { row: StockRow; copies: number }[],
-  opts: { format: Format; showPrice: boolean; showName: boolean; language: Language; storeName: string; price(fils: number): string },
+  opts: { setup: Pick<LabelSetup, 'format' | 'widthMm' | 'heightMm'>; showPrice: boolean; showName: boolean; language: Language; storeName: string; price(fils: number): string },
 ): string {
-  const f = FORMATS[opts.format];
-  const small = f.label.h < 30;
+  const sheet = opts.setup.format === 'sheet';
+  const f = { label: sheet ? { w: SHEET.w, h: SHEET.h } : { w: opts.setup.widthMm, h: opts.setup.heightMm } };
+  const small = f.label.h < 30 || f.label.w < 40;
+  const tiny = f.label.h < 22;
   const labels: string[] = [];
   for (const { row, copies } of items) {
     for (let i = 0; i < copies; i++) {
@@ -37,18 +61,17 @@ export function buildLabelsHtml(
       </div>`);
     }
   }
-  const g = f.grid;
-  const pageCss = g
-    ? `@page{size:A4;margin:${g.padTop * 10}mm ${g.padSide}mm}
-       .sheet{display:grid;grid-template-columns:repeat(${g.cols},${f.label.w}mm);grid-auto-rows:${f.label.h}mm;justify-content:center}`
-    : `@page{size:${f.page};margin:0}.sheet{display:block}.l{page-break-after:always}`;
+  const pageCss = sheet
+    ? `@page{size:A4;margin:${SHEET.padTop * 10}mm 0}
+       .sheet{display:grid;grid-template-columns:repeat(${SHEET.cols},${f.label.w}mm);grid-auto-rows:${f.label.h}mm;justify-content:center}`
+    : `@page{size:${f.label.w}mm ${f.label.h}mm;margin:0}html,body{width:${f.label.w}mm}.sheet{display:block}.l{page-break-after:always;break-after:page}.l:last-child{page-break-after:auto;break-after:auto}`;
   return `<!doctype html><html dir="${opts.language === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8"><style>
     ${pageCss}
     *{box-sizing:border-box;margin:0}
     body{font-family:'Segoe UI',Tahoma,Arial,sans-serif;color:#000}
     .l{width:${f.label.w}mm;height:${f.label.h}mm;padding:${small ? 1.2 : 2}mm ${small ? 2 : 3}mm;display:flex;flex-direction:column;overflow:hidden}
     .n{font-size:${small ? 7 : 8.5}pt;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-    .v{font-size:${small ? 6.5 : 7.5}pt;min-height:1em}
+    .v{font-size:${small ? 6.5 : 7.5}pt;min-height:1em${tiny ? ';display:none' : ''}}
     .b{flex:1;min-height:0;margin:0.6mm 0;direction:ltr}
     .row{display:flex;justify-content:space-between;align-items:baseline;gap:2mm}
     .c{font-size:${small ? 6 : 7}pt;letter-spacing:.06em;direction:ltr}
@@ -56,10 +79,19 @@ export function buildLabelsHtml(
   </style></head><body><div class="sheet">${labels.join('')}</div></body></html>`;
 }
 
-export function LabelsTab() {
-  const { t, run, status, language, num } = useApp();
-  const [items, setItems] = useState<{ row: StockRow; copies: string }[]>([]);
-  const [format, setFormat] = useState<Format>('sheet');
+/** Labels waiting to be printed, handed over from another tab (a delivery, items brought in from storage). */
+export type LabelRequest = { row: StockRow; copies: number }[];
+
+export function LabelsTab({ initial }: { initial?: LabelRequest | null }) {
+  const { t, run, status, language, num, toast } = useApp();
+  const [items, setItems] = useState<{ row: StockRow; copies: string }[]>(() => (initial ?? []).map((i) => ({ row: i.row, copies: String(i.copies) })));
+  const [browsing, setBrowsing] = useState(false);
+  const add = (rows: StockRow[], copies?: (r: StockRow) => number) =>
+    setItems((list) => {
+      const have = new Set(list.map((i) => i.row.variantId));
+      return [...list, ...rows.filter((r) => !have.has(r.variantId)).map((row) => ({ row, copies: String(copies ? copies(row) : Math.max(row.qtyOnHand, 1)) }))];
+    });
+  const label = useLabelSetup();
   const [showPrice, setShowPrice] = useState(true);
   const [showName, setShowName] = useState(true);
   const [labelLang, setLabelLang] = useState<Language>(language);
@@ -68,12 +100,14 @@ export function LabelsTab() {
 
   const print = async () => {
     const storeName = (labelLang === 'ar' ? status.settings.store.nameAr : status.settings.store.name) || status.settings.store.name;
-    const html = buildLabelsHtml(
-      items.map((i) => ({ row: i.row, copies: Math.min(Number(i.copies) || 0, 500) })),
-      { format, showPrice, showName, language: labelLang, storeName, price: (f) => formatMoney(f, status.settings.region.currency, { language: labelLang }) },
-    );
     try {
-      await run('labels.print', { html });
+      await printLabels(
+        run,
+        items.map((i) => ({ row: i.row, copies: Math.min(Number(i.copies) || 0, 500) })),
+        { showPrice, showName, language: labelLang, storeName, price: (f) => formatMoney(f, status.settings.region.currency, { language: labelLang }) },
+        label.setup,
+      );
+      toast(t('lbl.sent'), 'success');
     } catch {
       /* shown as a toast */
     }
@@ -86,13 +120,7 @@ export function LabelsTab() {
         <p className="muted measure">{t('lbl.help')}</p>
       </header>
       <div className="grid-3">
-        <Field label={t('lbl.format')}>
-          <select className="input" value={format} onChange={(e) => setFormat(e.target.value as Format)}>
-            <option value="sheet">{t('lbl.sheet')}</option>
-            <option value="roll50">{t('lbl.roll50')}</option>
-            <option value="roll40">{t('lbl.roll40')}</option>
-          </select>
-        </Field>
+        <LabelSetupFields {...label} />
         <Field label={t('lbl.language')}>
           <select className="input" value={labelLang} onChange={(e) => setLabelLang(e.target.value as Language)}>
             <option value="en">{t('common.english')}</option>
@@ -104,10 +132,12 @@ export function LabelsTab() {
           <label className="check"><input type="checkbox" checked={showPrice} onChange={(e) => setShowPrice(e.target.checked)} /><span>{t('lbl.showPrice')}</span></label>
         </div>
       </div>
-      <ItemPicker
-        placeholder={t('rcv.scan')}
-        onPick={(row) => setItems((list) => (list.some((i) => i.row.variantId === row.variantId) ? list : [...list, { row, copies: String(Math.max(row.qtyOnHand, 1)) }]))}
-      />
+      <div className="picker-row">
+        <ItemPicker placeholder={t('rcv.scan')} onPick={(row) => add([row])} />
+        <button type="button" className="btn" onClick={() => setBrowsing(true)}><Icon name="search" size={18} />{t('lbl.browse')}</button>
+        {items.length > 0 && <button type="button" className="btn btn-ghost" onClick={() => setItems([])}>{t('lbl.clearAll')}</button>}
+      </div>
+      {browsing && <BrowseItems onAdd={(rows) => { add(rows); setBrowsing(false); }} onClose={() => setBrowsing(false)} />}
       {items.length === 0 ? (
         <p className="muted empty">{t('lbl.empty')}</p>
       ) : (
@@ -132,7 +162,92 @@ export function LabelsTab() {
         </table>
       )}
       <div className="form-actions">
-        <button type="button" className="btn btn-primary" disabled={total === 0} onClick={() => void print()}>{t('lbl.print', { count: num(total) })}</button>
+        <button type="button" className="btn btn-primary" disabled={total === 0 || !label.sizeOk} onClick={() => void print()}>{t('lbl.print', { count: num(total) })}</button>
+      </div>
+    </div>
+  );
+}
+
+/** Browse every item by category and search, tick any number of sizes/colors, and add them at once. */
+function BrowseItems({ onAdd, onClose }: { onAdd(rows: StockRow[]): void; onClose(): void }) {
+  const { t, run, language, num, money } = useApp();
+  const [cats, setCats] = useState<Category[]>([]);
+  const [categoryId, setCategoryId] = useState<number | null>(null);
+  const [search, setSearch] = useState('');
+  const [rows, setRows] = useState<StockRow[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [ticked, setTicked] = useState<Map<number, StockRow>>(new Map());
+
+  useEffect(() => {
+    run('inv.categories', {}, { quiet: true }).then(setCats, () => setCats([]));
+  }, [run]);
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      run('inv.stock', { categoryId, search: search.trim(), limit: 500 }, { quiet: true }).then((r) => { setRows(r.rows); setTotal(r.total); }, () => setRows([]));
+    }, 200);
+    return () => window.clearTimeout(id);
+  }, [run, categoryId, search]);
+
+  const toggle = (r: StockRow) =>
+    setTicked((m) => {
+      const n = new Map(m);
+      if (n.has(r.variantId)) n.delete(r.variantId);
+      else n.set(r.variantId, r);
+      return n;
+    });
+  const allTicked = !!rows?.length && rows.every((r) => ticked.has(r.variantId));
+  const tickAll = () =>
+    setTicked((m) => {
+      const n = new Map(m);
+      for (const r of rows ?? []) {
+        if (allTicked) n.delete(r.variantId);
+        else n.set(r.variantId, r);
+      }
+      return n;
+    });
+  const catName = (c: Category) => (language === 'ar' ? c.nameAr || c.nameEn : c.nameEn || c.nameAr);
+
+  return (
+    <div className="browse">
+      <div className="browse-head">
+        <select className="input" value={categoryId ?? ''} onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : null)} aria-label={t('inv.category')}>
+          <option value="">{t('lbl.allCategories')}</option>
+          {cats.map((c) => <option key={c.id} value={c.id}>{c.parentId ? '— ' : ''}{catName(c)}</option>)}
+        </select>
+        <input className="input" type="search" value={search} placeholder={t('inv.search')} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+      {!rows ? (
+        <p className="muted">{t('common.loading')}</p>
+      ) : rows.length === 0 ? (
+        <p className="muted empty">{t('inv.noItems')}</p>
+      ) : (
+        <div className="browse-list">
+          <table className="table table-compact">
+            <thead>
+              <tr>
+                <th className="tick"><input type="checkbox" checked={allTicked} onChange={tickAll} aria-label={t('lbl.tickAll')} /></th>
+                <th>{t('inv.item')}</th><th>{t('inv.size')} · {t('inv.color')}</th><th>{t('inv.barcode')}</th><th className="num">{t('inv.price')}</th><th className="num">{t('inv.qty')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.variantId} className={ticked.has(r.variantId) ? 'row-on' : ''} onClick={() => toggle(r)}>
+                  <td className="tick"><input type="checkbox" checked={ticked.has(r.variantId)} onChange={() => toggle(r)} onClick={(e) => e.stopPropagation()} aria-label={localName(r, language)} /></td>
+                  <td className="strong">{localName(r, language)}</td>
+                  <td>{variantLabel(r) || '—'}</td>
+                  <td className="mono muted">{r.barcode}</td>
+                  <td className="num">{money(r.priceFils)}</td>
+                  <td className="num">{num(r.qtyOnHand)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {total > rows.length && <p className="muted small">{t('lbl.more', { n: num(total - rows.length) })}</p>}
+        </div>
+      )}
+      <div className="form-actions">
+        <button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button>
+        <button type="button" className="btn btn-primary" disabled={ticked.size === 0} onClick={() => onAdd([...ticked.values()])}>{t('lbl.addTicked', { n: num(ticked.size) })}</button>
       </div>
     </div>
   );

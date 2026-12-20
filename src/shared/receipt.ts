@@ -34,11 +34,17 @@ export interface PrintSettings {
   printerName: string;
   host: string;
   port: number;
-  paperWidthMm: 80 | 58;
+  /** Paper width in millimetres (40–112; 80 and 58 are the common rolls). */
+  paperWidthMm: number;
   language: ReceiptLanguage;
   autoPrint: boolean;
   copies: number;
+  /** Kept for older saved settings; drawerMode decides. */
   openDrawerOnCash: boolean;
+  /** When the cash drawer opens by itself after a sale. */
+  drawerMode: DrawerMode;
+  /** A drawer plugged straight into the computer (USB-serial / COM port), e.g. "COM3". Empty = through the printer. */
+  drawerPort: string;
   cut: boolean;
   blocks: ReceiptBlock[];
 }
@@ -81,9 +87,27 @@ export const DEFAULT_PRINT_SETTINGS: PrintSettings = {
   autoPrint: true,
   copies: 1,
   openDrawerOnCash: true,
+  drawerMode: 'every',
+  drawerPort: '',
   cut: true,
   blocks: DEFAULT_BLOCKS,
 };
+
+export type DrawerMode = 'every' | 'cash' | 'never';
+export const DRAWER_MODES: readonly DrawerMode[] = ['every', 'cash', 'never'];
+export const MIN_PAPER_MM = 40;
+export const MAX_PAPER_MM = 112;
+
+/** The paper width to use: a whole number of millimetres within the supported range (80 when unknown). */
+export function paperMm(v: unknown): number {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) && n >= MIN_PAPER_MM && n <= MAX_PAPER_MM ? n : 80;
+}
+
+/** Printer dots across the printable area at 203 dpi (8 dots per mm), a whole number of bytes. */
+export function dotsForPaper(paperWidthMm: number): number {
+  return Math.floor((printableWidthMm(paperWidthMm) * 8) / 8) * 8;
+}
 
 export interface RefundReceipt {
   refundNo: number;
@@ -113,8 +137,10 @@ export interface ReceiptContext {
 }
 
 /** Printable width (mm) for the paper; thermal heads leave a margin on each side. */
-export function printableWidthMm(paper: 80 | 58): number {
-  return paper === 80 ? 72 : 48;
+/** The width a thermal printer can print on: the paper less its side margins (80 → 72 mm, 58 → 48 mm). */
+export function printableWidthMm(paper: number): number {
+  const mm = paperMm(paper);
+  return Math.max(mm - (mm >= 70 ? 8 : 10), 30);
 }
 
 const L = {
@@ -303,11 +329,11 @@ export function buildReceiptHtml(doc: ReceiptDoc, settings: Pick<PrintSettings, 
   }
 
   const width = printableWidthMm(settings.paperWidthMm);
-  const small = settings.paperWidthMm === 58;
+  const small = paperMm(settings.paperWidthMm) < 70;
   return `<!doctype html><html lang="${lang === 'en' ? 'en' : 'ar'}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
 <style>
-@page { size: ${settings.paperWidthMm}mm auto; margin: 0; }
+@page { size: ${paperMm(settings.paperWidthMm)}mm auto; margin: 0; }
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body { background: #fff; color: #000; }
 body { width: ${width}mm; margin: 0 auto; padding: 2mm 0 4mm; font-family: Tahoma, 'Segoe UI', Arial, sans-serif; font-size: ${small ? 11 : 12.5}px; line-height: 1.35; -webkit-print-color-adjust: exact; }

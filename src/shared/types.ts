@@ -8,8 +8,8 @@ import type { ActionKey, Level } from './permissions.ts';
 import type { WeekStart } from './reports.ts';
 
 export type Language = 'en' | 'ar';
+/** 'privacy' is the hidden summary view; 'duress' only appears in records from older versions. */
 export type SessionMode = 'normal' | 'privacy' | 'duress';
-export type SpecialCodeKind = 'privacy' | 'duress';
 
 export interface Session {
   id: number;
@@ -76,18 +76,6 @@ export const DEFAULT_SETTINGS: AppSettings = {
   receipt: { blocks: DEFAULT_PRINT_SETTINGS.blocks, language: DEFAULT_PRINT_SETTINGS.language },
 };
 
-export interface PrivacyConfig {
-  /** Percent of real figures shown on screen in privacy view (1–100). */
-  displayPct: number;
-}
-
-export interface SpecialCodeStatus {
-  kind: SpecialCodeKind;
-  isSet: boolean;
-  isEnabled: boolean;
-  config: PrivacyConfig | Record<string, never>;
-}
-
 export interface UserRow {
   id: number;
   name: string;
@@ -100,6 +88,7 @@ export interface UserRow {
   commissionBp: number;
   isActive: boolean;
   lastLoginAt: string | null;
+  username: string;
 }
 
 export interface RoleRow {

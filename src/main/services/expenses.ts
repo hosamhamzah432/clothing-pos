@@ -31,8 +31,19 @@ const toCategory = (r: CategoryRow): ExpenseCategory => ({
   sortOrder: r.sort_order,
 });
 
+/** Expense types. The payroll one is kept out: it is only filled in from the owner's Payroll screen. */
 export function listExpenseCategories(db: Db): ExpenseCategory[] {
-  return db.all<CategoryRow>('SELECT * FROM expense_categories ORDER BY active DESC, sort_order, id').map(toCategory);
+  return db.all<CategoryRow>("SELECT * FROM expense_categories WHERE kind <> 'payroll' ORDER BY active DESC, sort_order, id").map(toCategory);
+}
+
+export function payrollCategoryId(db: Db): number {
+  const r = db.get<{ id: number }>("SELECT id FROM expense_categories WHERE kind = 'payroll' ORDER BY id LIMIT 1");
+  if (!r) throw new AppError('conflict', 'The payroll category is missing.');
+  return r.id;
+}
+
+function isPayrollCategory(db: Db, id: number): boolean {
+  return !!db.get("SELECT 1 AS x FROM expense_categories WHERE id = ? AND kind = 'payroll'", id);
 }
 
 export function saveExpenseCategory(
@@ -46,7 +57,7 @@ export function saveExpenseCategory(
   const icon = (EXPENSE_ICONS as readonly string[]).includes(input.icon) ? input.icon : 'other';
   return db.tx(() => {
     if (input.id) {
-      const before = db.get<CategoryRow>('SELECT * FROM expense_categories WHERE id = ?', input.id);
+      const before = db.get<CategoryRow>("SELECT * FROM expense_categories WHERE id = ? AND kind <> 'payroll'", input.id);
       if (!before) throw new AppError('not_found', 'Category not found.');
       const active = input.active === undefined ? before.active : input.active ? 1 : 0;
       db.run('UPDATE expense_categories SET name_en = ?, name_ar = ?, icon = ?, active = ? WHERE id = ?', nameEn || nameAr, nameAr || nameEn, icon, active, input.id);
@@ -106,10 +117,11 @@ const toExpense = (r: ExpenseRow): Expense => ({
   createdAt: r.created_at,
 });
 
+/** Expenses in a range. Payroll lines (who was paid what) are left out: only the owner's Payroll screen shows them. */
 export function listExpenses(db: Db, from: Day, to: Day): Expense[] {
   if (!isDay(from) || !isDay(to) || from > to) throw invalid('Choose a valid date range.');
   return db
-    .all<ExpenseRow>(`${SELECT} WHERE e.deleted_at IS NULL AND e.paid_on BETWEEN ? AND ? ORDER BY e.paid_on DESC, e.id DESC`, from, to)
+    .all<ExpenseRow>(`${SELECT} WHERE e.deleted_at IS NULL AND c.kind <> 'payroll' AND e.paid_on BETWEEN ? AND ? ORDER BY e.paid_on DESC, e.id DESC`, from, to)
     .map(toExpense);
 }
 
@@ -141,9 +153,15 @@ function clean(input: ExpenseInput, today: Day): ExpenseInput {
  * Adds or edits an expense. Paid from the till means the cash leaves the open shift's drawer,
  * so it is recorded as a pay-out there too and the drawer count stays right.
  */
-export function saveExpense(db: Db, actor: Actor, raw: ExpenseInput, today: Day): Expense {
+export function saveExpense(db: Db, actor: Actor, raw: ExpenseInput, today: Day, opts: { payroll?: boolean } = {}): Expense {
   const input = clean(raw, today);
   return db.tx(() => {
+    // Payroll is only recorded from the owner's Payroll screen, never as an ordinary expense.
+    if (isPayrollCategory(db, input.categoryId) !== Boolean(opts.payroll)) throw invalid('Choose a category.');
+    if (input.id && opts.payroll !== true) {
+      const row = db.get<{ category_id: number }>('SELECT category_id FROM expenses WHERE id = ?', input.id);
+      if (row && isPayrollCategory(db, row.category_id)) throw new AppError('not_found', 'Expense not found.');
+    }
     const cat = db.get<{ id: number; active: number; name_en: string }>('SELECT id, active, name_en FROM expense_categories WHERE id = ?', input.categoryId);
     if (!cat) throw invalid('Choose a category.');
 
@@ -183,7 +201,8 @@ export function saveExpense(db: Db, actor: Actor, raw: ExpenseInput, today: Day)
     let movementId: number | null = null;
     if (input.method === 'till') {
       if (input.paidOn !== today) throw invalid('Cash from the till is paid today. Change the date or the payment.');
-      const reason = `${cat.name_en}${input.payee ? ` — ${input.payee}` : ''}`;
+      // Payroll pay-outs don't name the person: the drawer report is seen by managers too.
+      const reason = opts.payroll ? cat.name_en : `${cat.name_en}${input.payee ? ` — ${input.payee}` : ''}`;
       movementId = recordCashMovement(db, actor, 'pay_out', input.amountFils, reason);
     }
     const { lastInsertRowid: id } = db.run(
@@ -200,7 +219,9 @@ export function saveExpense(db: Db, actor: Actor, raw: ExpenseInput, today: Day)
       actor.approverId ?? null,
     );
     const created = getExpense(db, Number(id));
-    audit(db, actor, { action: 'expense.create', entity: 'expense', entityId: id, after: created });
+    // The activity log is seen by more people than the owner, so payroll entries say nothing about who or how much.
+    if (opts.payroll) audit(db, actor, { action: 'payroll.add', entity: 'expense', entityId: id });
+    else audit(db, actor, { action: 'expense.create', entity: 'expense', entityId: id, after: created });
     return created;
   });
 }
@@ -217,9 +238,10 @@ function tillShiftOpen(db: Db, movementId: number): boolean {
  * Cash paid from the till goes back on the drawer count while its shift is open; once the
  * shift is closed its count is final, so the pay-out stays on it.
  */
-export function deleteExpense(db: Db, actor: Actor, id: number, reason: string): void {
+export function deleteExpense(db: Db, actor: Actor, id: number, reason: string, opts: { payroll?: boolean } = {}): void {
   db.tx(() => {
     const before = getExpense(db, id);
+    if (isPayrollCategory(db, before.categoryId) !== Boolean(opts.payroll)) throw new AppError('not_found', 'Expense not found.');
     const row = db.get<{ cash_movement_id: number | null }>('SELECT cash_movement_id FROM expenses WHERE id = ?', id)!;
     if (row.cash_movement_id !== null && tillShiftOpen(db, row.cash_movement_id)) {
       recordCashMovement(db, actor, 'pay_in', before.amountFils, `Expense #${id} deleted`);
@@ -230,16 +252,18 @@ export function deleteExpense(db: Db, actor: Actor, id: number, reason: string):
       String(reason ?? '').trim().slice(0, 200),
       id,
     );
-    audit(db, actor, { action: 'expense.delete', entity: 'expense', entityId: id, before, after: { reason } });
+    if (opts.payroll) audit(db, actor, { action: 'payroll.delete', entity: 'expense', entityId: id });
+    else audit(db, actor, { action: 'expense.delete', entity: 'expense', entityId: id, before, after: { reason } });
   });
 }
 
 /** Expense totals by category for a range (used by the reports). */
-export function expenseTotals(db: Db, from: Day, to: Day) {
+/** Totals by category. withoutPayroll also leaves out salary-type categories (wages entered before Payroll existed). */
+export function expenseTotals(db: Db, from: Day, to: Day, opts: { withoutPayroll?: boolean } = {}) {
   return db.all<{ category_id: number; name_en: string; name_ar: string; icon: string; amount: number; n: number }>(
     `SELECT c.id AS category_id, c.name_en, c.name_ar, c.icon, SUM(e.amount_fils) AS amount, COUNT(*) AS n
        FROM expenses e JOIN expense_categories c ON c.id = e.category_id
-      WHERE e.deleted_at IS NULL AND e.paid_on BETWEEN ? AND ?
+      WHERE e.deleted_at IS NULL AND e.paid_on BETWEEN ? AND ? ${opts.withoutPayroll ? "AND c.kind <> 'payroll' AND c.icon <> 'salary'" : ''}
       GROUP BY c.id ORDER BY amount DESC`,
     from,
     to,

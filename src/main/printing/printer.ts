@@ -7,6 +7,7 @@ import { printableWidthMm } from '../../shared/receipt.ts';
 import { bgraToMono, concat, dotsWide, ESC_DRAWER, ESC_INIT, receiptJob, type MonoImage } from './escpos.ts';
 import { sendToNetworkPrinter } from './network.ts';
 import { sendRawToWindowsPrinter } from './windowsRaw.ts';
+import { tsplJob, type LabelJobOptions } from './tspl.ts';
 
 const CSS_PX_PER_MM = 96 / 25.4;
 
@@ -36,7 +37,7 @@ async function pageHeightCss(win: BrowserWindow): Promise<number> {
 }
 
 /** Renders the receipt at the printer's resolution and returns black-and-white dots. */
-export async function renderToDots(html: string, paperWidthMm: 80 | 58): Promise<MonoImage> {
+export async function renderToDots(html: string, paperWidthMm: number): Promise<MonoImage> {
   const dots = dotsWide(paperWidthMm);
   const zoom = dots / (printableWidthMm(paperWidthMm) * CSS_PX_PER_MM);
   return withPage(html, { widthPx: dots, zoom, offscreen: true }, async (win) => {
@@ -49,6 +50,29 @@ export async function renderToDots(html: string, paperWidthMm: 80 | 58): Promise
     const size = image.getSize();
     return bgraToMono(new Uint8Array(image.toBitmap()), size.width, size.height);
   });
+}
+
+/** Renders one label (its own HTML page) at the label printer's 203 dpi: 8 dots per mm. */
+export async function renderLabel(html: string, widthMm: number, heightMm: number): Promise<MonoImage> {
+  const w = Math.round(widthMm * 8);
+  const h = Math.round(heightMm * 8);
+  const zoom = 8 / CSS_PX_PER_MM;
+  return withPage(html, { widthPx: w, zoom, offscreen: true }, async (win) => {
+    await win.webContents.insertCSS('html, body { margin: 0 !important; overflow: hidden !important; }');
+    await pageHeightCss(win);
+    win.setContentSize(w, h);
+    await new Promise((r) => setTimeout(r, 150));
+    const image = await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h });
+    const size = image.getSize();
+    return bgraToMono(new Uint8Array(image.toBitmap()), size.width, size.height);
+  });
+}
+
+/** Prints labels straight to a label printer in its own language (TSPL), through the Windows spooler. */
+export async function printLabelsDirect(printer: string, labels: { html: string; copies: number }[], o: LabelJobOptions): Promise<void> {
+  const images: { img: MonoImage; copies: number }[] = [];
+  for (const l of labels) images.push({ img: await renderLabel(l.html, o.widthMm, o.heightMm), copies: l.copies });
+  await sendRawToWindowsPrinter(printer, tsplJob(images, o));
 }
 
 /** Prints through the Windows printer driver (any printer, including A4 printers). */
@@ -78,26 +102,50 @@ export async function printReceipt(html: string, s: PrintSettings, opts: { openD
       throw new Error('No printer is set up. Choose one in Settings > Printer.');
     case 'driver':
       await printWithDriver(html, s);
-      if (opts.openDrawer && s.printerName) await sendRawToWindowsPrinter(s.printerName, concat([ESC_INIT, ESC_DRAWER])).catch(() => undefined);
+      // Printer drivers don't open the drawer, so the pulse is sent straight to the printer (RAW).
+      if (opts.openDrawer) await openCashDrawer(s).catch(() => undefined);
       return;
     case 'network': {
       if (!s.host) throw new Error('Enter the printer’s IP address in Settings > Printer.');
-      const job = receiptJob(await renderToDots(html, s.paperWidthMm), { copies: s.copies, cut: s.cut, drawer: opts.openDrawer });
-      return sendToNetworkPrinter(s.host, s.port || 9100, job);
+      const viaPrinter = opts.openDrawer && !s.drawerPort;
+      const job = receiptJob(await renderToDots(html, s.paperWidthMm), { copies: s.copies, cut: s.cut, drawer: viaPrinter });
+      await sendToNetworkPrinter(s.host, s.port || 9100, job);
+      if (opts.openDrawer && s.drawerPort) await openCashDrawer(s).catch(() => undefined);
+      return;
     }
     case 'raw': {
       if (!s.printerName) throw new Error('Choose the printer in Settings > Printer.');
-      const job = receiptJob(await renderToDots(html, s.paperWidthMm), { copies: s.copies, cut: s.cut, drawer: opts.openDrawer });
-      return sendRawToWindowsPrinter(s.printerName, job);
+      const viaPrinter = opts.openDrawer && !s.drawerPort;
+      const job = receiptJob(await renderToDots(html, s.paperWidthMm), { copies: s.copies, cut: s.cut, drawer: viaPrinter });
+      await sendRawToWindowsPrinter(s.printerName, job);
+      if (opts.openDrawer && s.drawerPort) await openCashDrawer(s).catch(() => undefined);
+      return;
     }
   }
 }
 
+/**
+ * Opens the cash drawer. A drawer plugged into the computer (COM port) gets the pulse there;
+ * otherwise it goes to the receipt printer, whose drawer socket (RJ11) opens it.
+ */
 export async function openCashDrawer(s: PrintSettings): Promise<void> {
   const pulse = concat([ESC_INIT, ESC_DRAWER]);
+  if (s.drawerPort) return sendToComPort(s.drawerPort, pulse);
   if (s.transport === 'network' && s.host) return sendToNetworkPrinter(s.host, s.port || 9100, pulse);
   if ((s.transport === 'driver' || s.transport === 'raw') && s.printerName) return sendRawToWindowsPrinter(s.printerName, pulse);
-  throw new Error('The cash drawer opens through the receipt printer. Set up the printer first.');
+  throw new Error('No cash drawer is set up. Choose the printer it is plugged into, or its COM port, in Settings > Printer.');
+}
+
+/** Writes bytes to a serial (COM) port; USB cash drawers usually show up as one. */
+async function sendToComPort(port: string, data: Uint8Array): Promise<void> {
+  if (!/^COM\d{1,3}$/i.test(port)) throw new Error('The drawer port must look like COM3.');
+  if (process.platform !== 'win32') throw new Error('COM ports work on Windows only.');
+  const fh = await fs.promises.open(`\\\\.\\${port.toUpperCase()}`, 'r+');
+  try {
+    await fh.write(data);
+  } finally {
+    await fh.close();
+  }
 }
 
 export async function listPrinters(win: BrowserWindow | null): Promise<{ name: string; isDefault: boolean }[]> {
@@ -110,7 +158,7 @@ export async function listPrinters(win: BrowserWindow | null): Promise<{ name: s
   });
 }
 
-export async function saveReceiptPdf(parent: BrowserWindow | null, html: string, paperWidthMm: 80 | 58, fileName: string): Promise<string | null> {
+export async function saveReceiptPdf(parent: BrowserWindow | null, html: string, paperWidthMm: number, fileName: string): Promise<string | null> {
   const widthPx = Math.round(paperWidthMm * CSS_PX_PER_MM);
   return withPage(html, { widthPx, zoom: 1, offscreen: false }, async (win) => {
     const heightIn = (await pageHeightCss(win)) / 96 + 0.3;

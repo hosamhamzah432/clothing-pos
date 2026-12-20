@@ -134,14 +134,6 @@ export function ItemEditor({ productId, categories, canArchive, onClose, onSaved
     }
   };
 
-  if (categories.length === 0) {
-    return (
-      <Modal title={t('inv.addItem')} size="sm" onClose={onClose}>
-        <p>{t('inv.needCategory')}</p>
-      </Modal>
-    );
-  }
-
   return (
     <Modal
       title={productId === null ? t('inv.addItem') : t('inv.editItem')}
@@ -155,7 +147,7 @@ export function ItemEditor({ productId, categories, canArchive, onClose, onSaved
             </button>
           )}
           <button type="button" className="btn" onClick={onClose}>{t('common.cancel')}</button>
-          <button type="button" className="btn btn-primary" disabled={busy || !loaded || rows.length === 0} onClick={() => void save()}>{t('inv.saveItem')}</button>
+          <button type="button" className="btn btn-primary" disabled={busy || !loaded || !(info.nameEn.trim() || info.nameAr.trim()) || (productId !== null && rows.length === 0)} onClick={() => void save()}>{t('inv.saveItem')}</button>
         </>
       }
     >
@@ -164,10 +156,11 @@ export function ItemEditor({ productId, categories, canArchive, onClose, onSaved
       ) : (
         <>
           <div className="grid-3">
-            <Field label={t('inv.nameEn')}><input className="input" dir="ltr" value={info.nameEn} onChange={(e) => setInfo({ ...info, nameEn: e.target.value })} autoFocus /></Field>
+            <Field label={t('inv.nameEn')} hint={t('inv.nameOnlyHint')}><input className="input" dir="ltr" value={info.nameEn} onChange={(e) => setInfo({ ...info, nameEn: e.target.value })} autoFocus /></Field>
             <Field label={t('inv.nameAr')}><input className="input" dir="rtl" value={info.nameAr} onChange={(e) => setInfo({ ...info, nameAr: e.target.value })} /></Field>
-            <Field label={t('inv.category')}>
+            <Field label={`${t('inv.category')} (${t('common.optional')})`}>
               <select className="input" value={info.categoryId} onChange={(e) => setInfo({ ...info, categoryId: Number(e.target.value) })}>
+                <option value={0}>{t('inv.generalCategory')}</option>
                 {categories.map((c) => <option key={c.id} value={c.id}>{c.parentId ? '— ' : ''}{localName(c, language)}</option>)}
               </select>
             </Field>

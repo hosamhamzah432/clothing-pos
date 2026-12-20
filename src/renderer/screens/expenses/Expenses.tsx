@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { Level } from '../../../shared/permissions.ts';
 import {
   EXPENSE_ICONS,
@@ -16,8 +16,9 @@ import { Modal } from '../../components/Modal.tsx';
 import { Field } from '../../components/Field.tsx';
 import { MoneyInput } from '../../components/MoneyInput.tsx';
 import { Icon } from '../../components/Icon.tsx';
+import { Payroll } from './Payroll.tsx';
 
-const METHOD_KEY: Record<ExpenseMethod, MessageKey> = {
+export const METHOD_KEY: Record<ExpenseMethod, MessageKey> = {
   till: 'exp.m.till',
   cash: 'exp.m.cash',
   card: 'exp.m.card',
@@ -29,7 +30,24 @@ function monthRange(y: number, m: number) {
   return { from: dayOf(new Date(y, m, 1)), to: dayOf(new Date(y, m + 1, 0)) };
 }
 
+/** Expenses, with a Payroll tab for the owner (payroll is only ever seen there). */
 export function Expenses() {
+  const { t, run } = useApp();
+  const [owner, setOwner] = useState(false);
+  const [tab, setTab] = useState<'expenses' | 'payroll'>('expenses');
+  useEffect(() => {
+    run('access.levels', { actions: ['payroll.manage'] }).then((l) => setOwner(l['payroll.manage'] === 'allowed'), () => setOwner(false));
+  }, [run]);
+  const tabs = owner ? (
+    <nav className="tabs" aria-label={t('nav.expenses')}>
+      <button type="button" className={tab === 'expenses' ? 'tab on' : 'tab'} aria-current={tab === 'expenses' ? 'page' : undefined} onClick={() => setTab('expenses')}>{t('nav.expenses')}</button>
+      <button type="button" className={tab === 'payroll' ? 'tab on' : 'tab'} aria-current={tab === 'payroll' ? 'page' : undefined} onClick={() => setTab('payroll')}>{t('prl.tab')}</button>
+    </nav>
+  ) : null;
+  return owner && tab === 'payroll' ? <Payroll tabs={tabs} /> : <ExpenseList tabs={tabs} />;
+}
+
+function ExpenseList({ tabs }: { tabs: ReactNode }) {
   // Amounts arrive ready to show (scaled in privacy view by the main process).
   const { t, run, moneyExact: money, num, language, status } = useApp();
   const now = new Date();
@@ -85,6 +103,7 @@ export function Expenses() {
     <section className="page page-expenses">
       <header className="page-head">
         <h1 className="page-title">{t('nav.expenses')}</h1>
+        {tabs}
         <div className="toolbar">
           {can('expense.manage_categories') && (
             <button type="button" className="btn" onClick={() => setManaging(true)}>{t('exp.categories')}</button>
