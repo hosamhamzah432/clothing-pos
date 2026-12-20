@@ -69,6 +69,7 @@ export interface ApiMethods {
   };
   'auth.login': { args: { username: string; code: string }; result: AppStatus };
   'auth.logout': { args: void; result: AppStatus };
+  'auth.usernameFor': { args: { code: string }; result: { username: string } };
   'auth.phoneLogin': { args: { userId: number; pin: string }; result: AppStatus };
   'phone.people': { args: void; result: { id: number; name: string }[] };
   'access.levels': { args: { actions: ActionKey[] }; result: Record<string, Level> };

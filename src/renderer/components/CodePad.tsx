@@ -80,7 +80,7 @@ export function CodePad({ onSubmit, submitLabel, disabled, allowText = false, au
           dir="auto"
           value={username}
           disabled={disabled || busy}
-          onChange={(e) => setUsername(e.target.value.replace(/\s/g, '').slice(0, 30))}
+          onChange={(e) => setUsername(e.target.value.slice(0, 60))}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && username.trim()) {
               e.preventDefault();

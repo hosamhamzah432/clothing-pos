@@ -212,3 +212,28 @@ test('existing staff get usernames from their names when the app updates', () =>
   assert.deepEqual(db.all<{ username: string }>('SELECT username FROM users ORDER BY id').map((u) => u.username), ['hosam.hamzah', 'omar', 'omar3', 'سارة']);
   assert.ok(db.get("SELECT 1 AS x FROM expense_categories WHERE kind = 'payroll'"));
 });
+
+test('sign-in forgives how the username is typed, and a PIN can show its username', async () => {
+  const s = await setupStore();
+  const { api } = s;
+  await ok(api.call('auth.login', { username: 'hosam', code: '1234' }));
+  const roles = await ok(api.call('roles.list', {}));
+  const rep = roles.find((r) => r.key === 'sales_rep')!.id;
+  await ok(api.call('users.create', { name: 'Sara Ali', roleId: rep, language: 'ar', commissionBp: 0, code: '5555' }));
+  await ok(api.call('users.create', { name: 'Omar', roleId: rep, language: 'ar', commissionBp: 0, code: '7777' }));
+  await ok(api.call('users.create', { name: 'Omar', roleId: rep, language: 'ar', commissionBp: 0, code: '7777' }));
+  await ok(api.call('auth.logout', undefined));
+  for (const typed of ['sara.ali', 'Sara Ali', 'saraali', ' SARA-ALI ']) {
+    const r = await ok(api.call('auth.login', { username: typed, code: '5555' }));
+    assert.equal(r.session?.userName, 'Sara Ali', typed);
+  }
+  // Two people named Omar: "Omar" is the first one's username, so it is exact; the name alone isn't used for the second.
+  assert.equal((await ok(api.call('auth.login', { username: 'omar2', code: '7777' }))).session?.userName, 'Omar');
+  await ok(api.call('auth.logout', undefined));
+  assert.equal((await ok(api.call('auth.usernameFor', { code: '5555' }))).username, 'sara.ali');
+  assert.equal((await ok(api.call('auth.usernameFor', { code: '1234' }))).username, 'hosam');
+  const shared = await api.call('auth.usernameFor', { code: '7777' });
+  assert.equal(!shared.ok && shared.error.code, 'invalid_code', 'a PIN two people share shows nothing');
+  const wrong = await api.call('auth.usernameFor', { code: '0000' });
+  assert.equal(!wrong.ok && wrong.error.code, 'invalid_code');
+});

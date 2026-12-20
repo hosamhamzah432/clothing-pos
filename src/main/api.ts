@@ -157,6 +157,10 @@ export class Api {
         this.lastActivity = this.now();
         return this.status();
       },
+      'auth.usernameFor': (a) => {
+        if (isSetupNeeded(db_)) throw new AppError('conflict', 'Finish setting up the store first.');
+        return { username: this.auth.usernameFor(String(a.code ?? '')) };
+      },
       'auth.phoneLogin': (a) => {
         // Phones sign in with a separate phone PIN, never a till code (see remote/server.ts).
         if (this.device !== 'remote') throw new AppError('denied', 'Phones only.');

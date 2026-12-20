@@ -1235,4 +1235,10 @@ export const ar: Record<MessageKey, string> = {
   'log.storage.bring_in': 'نقل بضاعة من المستودع',
   'log.storage.adjust': 'صحّح عدد المستودع',
   'log.special_codes.manage': 'غيّر حساب الملخص',
+  'login.forgot': 'نسيت اسم المستخدم؟',
+  'login.forgotHelp': 'اكتب رقمك السري وسيظهر اسم المستخدم الخاص بك.',
+  'login.forgotShow': 'إظهار اسم المستخدم',
+  'login.forgotYours': 'اسم المستخدم الخاص بك هو',
+  'login.forgotNone': 'لا أحد يملك هذا الرقم السري، أو يملكه أكثر من شخص. اسأل المالك.',
+  'log.auth.username_hint': 'عرض اسم المستخدم بواسطة الرقم السري',
 };

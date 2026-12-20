@@ -167,10 +167,37 @@ export class Auth {
     return user && ok ? user : undefined;
   }
 
+  /**
+   * Finds the person a typed username belongs to. Forgiving about how it is typed: case, spaces,
+   * dots and dashes don't matter, and the person's full name works too ("Hosam Hamzah" finds
+   * hosam.hamzah). Only an unambiguous match counts.
+   */
   private findByUsername(username: string): UserAuthRow | undefined {
     const u = normUsername(username);
     if (!u) return undefined;
-    return this.db.get<UserAuthRow>(`${SELECT_AUTH} WHERE lower(u.username) = ? AND u.is_active = 1`, u);
+    const exact = this.db.get<UserAuthRow>(`${SELECT_AUTH} WHERE lower(u.username) = ? AND u.is_active = 1`, u);
+    if (exact) return exact;
+    const key = looseKey(username);
+    if (!key) return undefined;
+    const all = this.db.all<UserAuthRow & { username: string }>(`${SELECT_AUTH.replace('SELECT u.id,', 'SELECT u.id, u.username,')} WHERE u.is_active = 1`);
+    const byUsername = all.filter((x) => looseKey(x.username) === key);
+    if (byUsername.length === 1) return byUsername[0];
+    const byName = all.filter((x) => looseKey(x.name) === key);
+    return byName.length === 1 ? byName[0] : undefined;
+  }
+
+  /**
+   * "Forgot your username?": the PIN of exactly one active person shows that person's username.
+   * Wrong PINs count toward the same lockout as sign-in. A PIN shared by two people shows nothing.
+   */
+  usernameFor(code: string): string {
+    this.checkLock();
+    if (!isValidCode(code)) this.fail('login');
+    const all = this.db.all<{ id: number; username: string; code_hash: string }>('SELECT id, username, code_hash FROM users WHERE is_active = 1');
+    const hits = all.filter((x) => verifyCode(code, x.code_hash));
+    if (hits.length !== 1) this.fail('login');
+    audit(this.db, { userId: hits[0].id, device: this.device }, { action: 'auth.username_hint', entity: 'user', entityId: hits[0].id });
+    return hits[0].username;
   }
 
   private startSession(user: UserAuthRow, mode: SessionMode): Session {
@@ -230,4 +257,9 @@ export class Auth {
     }
     return { approverId: user.id, approverName: user.name };
   }
+}
+
+/** A username or name reduced to letters and digits, lower case, for forgiving comparison. */
+function looseKey(s: string): string {
+  return String(s ?? '').toLowerCase().replace(/[\s.\-_]+/g, '');
 }

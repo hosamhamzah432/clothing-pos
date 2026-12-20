@@ -718,3 +718,6 @@ form.panel > .fieldset { margin-block: 1.25rem 0.5rem; padding-block-start: 1rem
 .summary-main { padding: 1.5rem; max-width: 72rem; width: 100%; margin: 0 auto; display: flex; flex-direction: column; gap: 1rem; }
 @media print { .summary-shell { display: none !important; } }
 .codepad .input-code { width: 100%; max-width: none; letter-spacing: 0.3em; }
+.login-forgot { margin-top: 0.75rem; align-self: center; }
+.login-found { font-size: 1.1rem; margin-top: 0.75rem; }
+.login-found code { font-size: 1.25rem; font-weight: 600; padding: 0.15rem 0.5rem; }

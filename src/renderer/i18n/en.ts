@@ -1233,6 +1233,12 @@ export const en = {
   'log.storage.bring_in': 'Brought stock in from storage',
   'log.storage.adjust': 'Corrected the storage count',
   'log.special_codes.manage': 'Changed the summary account',
+  'login.forgot': 'Forgot your username?',
+  'login.forgotHelp': 'Type your PIN and your username will be shown.',
+  'login.forgotShow': 'Show my username',
+  'login.forgotYours': 'Your username is',
+  'login.forgotNone': 'No one has that PIN, or more than one person does. Ask the owner.',
+  'log.auth.username_hint': 'Looked up their username with their PIN',
 } as const;
 
 export type MessageKey = keyof typeof en;

@@ -3,6 +3,8 @@ import { useApp } from '../AppContext.tsx';
 import { CodePad } from '../components/CodePad.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { callRaw } from '../api.ts';
+import { Modal } from '../components/Modal.tsx';
+import { CodeInput, Field } from '../components/Field.tsx';
 
 export function StoreMark({ size = 'lg' }: { size?: 'lg' | 'sm' }) {
   const { status, language } = useApp();
@@ -31,6 +33,7 @@ function useClock() {
 export function Login() {
   const { t, setStatus, errorText, language, setLanguage, status } = useApp();
   const [error, setError] = useState<string | null>(null);
+  const [forgot, setForgot] = useState(false);
   const now = useClock();
   const locale = language === 'ar' ? (status.settings.region.digits === 'arabic' ? 'ar-JO' : 'ar-JO-u-nu-latn') : 'en-GB';
 
@@ -69,8 +72,45 @@ export function Login() {
               }
             }}
           />
+          <button type="button" className="link-btn login-forgot" onClick={() => setForgot(true)}>{t('login.forgot')}</button>
         </div>
       </main>
+      {forgot && <ForgotUsername onClose={() => setForgot(false)} />}
     </div>
+  );
+}
+
+/** Type your PIN to see your username (only when exactly one person has that PIN). */
+function ForgotUsername({ onClose }: { onClose(): void }) {
+  const { t, errorText } = useApp();
+  const [pin, setPin] = useState('');
+  const [found, setFound] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const look = async () => {
+    const r = await callRaw('auth.usernameFor', { code: pin });
+    setPin('');
+    if (r.ok) {
+      setError(null);
+      setFound(r.data.username);
+    } else {
+      setFound(null);
+      setError(r.error.code === 'invalid_code' ? t('login.forgotNone') : errorText(r.error));
+    }
+  };
+  return (
+    <Modal
+      title={t('login.forgot')}
+      size="sm"
+      onClose={onClose}
+      footer={<><button type="button" className="btn" onClick={onClose}>{t('common.close')}</button><button type="button" className="btn btn-primary" disabled={pin.length < 4} onClick={() => void look()}>{t('login.forgotShow')}</button></>}
+    >
+      <form onSubmit={(e) => { e.preventDefault(); if (pin.length >= 4) void look(); }}>
+        <Field label={t('login.pin')} hint={t('login.forgotHelp')}>
+          <CodeInput value={pin} onChange={setPin} />
+        </Field>
+      </form>
+      {found && <p className="login-found">{t('login.forgotYours')} <code dir="auto">{found}</code></p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+    </Modal>
   );
 }
