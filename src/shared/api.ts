@@ -14,12 +14,13 @@ import type {
   Supplier,
 } from './inventory.ts';
 import type { PayrollEntry, PayrollInput } from './payroll.ts';
+import type { ItemDetails, ItemsSold, ReceiptList } from './history.ts';
 import type { CountLine, CountSummary } from './counts.ts';
 import type { ChecksReport } from './checks.ts';
 import type { PairingInfo, PhoneToday, RemoteStatus } from './phone.ts';
 import type { BackupInfo, BackupSource, BackupStatus } from './backup.ts';
 import type { DateRange, Expense, ExpenseCategory, ExpenseInput, SalesReport, StockValueReport, SummaryViewData } from './reports.ts';
-import type { ApprovalScope, HeldSale, QuickButton, Receipt, RefundMethod, RefundResult, SaleInput, ShiftReport } from './sales.ts';
+import type { ApprovalScope, HeldSale, PaymentMethod, QuickButton, Receipt, RefundMethod, RefundResult, SaleInput, ShiftReport } from './sales.ts';
 
 export interface OpenShiftInfo {
   id: number;
@@ -127,7 +128,7 @@ export interface ApiMethods {
   'inv.saveSizePreset': { args: WithApproval & { name: string; values: string[] }; result: SizePreset[] };
   'inv.deleteSizePreset': { args: WithApproval & { id: string }; result: SizePreset[] };
   'inv.stock': {
-    args: { search?: string; categoryId?: number | null; lowStock?: boolean; outside?: boolean; includeArchived?: boolean; limit?: number; offset?: number };
+    args: { search?: string; categoryId?: number | null; lowStock?: boolean; outside?: boolean; includeArchived?: boolean; limit?: number; offset?: number; sort?: 'name' | 'qty' | 'sold' | 'price'; desc?: boolean };
     result: { rows: StockRow[]; total: number; canSeeCost: boolean };
   };
   'inv.product': { args: { id: number }; result: { product: Product; canSeeCost: boolean } };
@@ -222,8 +223,24 @@ export interface ApiMethods {
   'remote.revoke': { args: WithApproval & { id: number }; result: RemoteStatus };
   'checks.report': { args: WithApproval & { range: DateRange }; result: ChecksReport };
   'checks.review': { args: WithApproval & { kind: string; refId: number; note: string; range: DateRange }; result: { ok: true } };
+  'history.receipts': { args: WithApproval & { range: DateRange; search?: string; userId?: number | null; method?: PaymentMethod | null }; result: ReceiptList };
+  'history.receipt': {
+    args: WithApproval & { saleId: number };
+    result: { receipt: Receipt; refunds: { refundNo: number; createdAt: string; totalFils: number; method: string; userName: string }[] };
+  };
+  'history.itemsSold': { args: WithApproval & { range: DateRange; grouped?: boolean }; result: ItemsSold };
+  'inv.itemDetails': { args: { productId: number }; result: ItemDetails };
   'report.export': {
-    args: WithApproval & { kind: 'sales' | 'stock' | 'checks'; format: 'pdf' | 'xlsx' | 'csv'; range?: DateRange; language: Language };
+    args: WithApproval & {
+      kind: 'sales' | 'stock' | 'checks' | 'items';
+      format: 'pdf' | 'xlsx' | 'csv';
+      range?: DateRange;
+      language: Language;
+      /** Items sold only: as on screen. */
+      grouped?: boolean;
+      search?: string;
+      categoryId?: number | null;
+    };
     result: { path: string | null };
   };
   // Expenses

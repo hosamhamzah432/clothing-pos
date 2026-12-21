@@ -29,6 +29,7 @@ import {
 } from './services/catalog.ts';
 import { addToStorage, adjustStock, bringIntoStore, listMovements, receiveStock, setStorageQty } from './services/stock.ts';
 import { addPayroll, deletePayroll, listPayroll, payrollPeople } from './services/payroll.ts';
+import { itemDetails, itemsSold, listReceipts } from './services/history.ts';
 import { nextInternalBarcode } from './services/barcodes.ts';
 import { applyCount, cancelCount, getCount, listCounts, scanCount, setCounted, startCount } from './services/counts.ts';
 import { closeShift, currentShift, listShifts, openShift, recordCashMovement, requireOpenShift, shiftReport } from './services/shifts.ts';
@@ -62,6 +63,8 @@ import { buildXlsx, toCsv, type Cell, type Sheet } from './export/xlsx.ts';
 import {
   cellValue,
   checksReportPage,
+  itemsSoldPage,
+  itemsSoldTables,
   checksTables,
   formatRange,
   salesReportPage,
@@ -723,6 +726,26 @@ export class Api {
         };
       },
       'report.sales': (a) => this.buildSalesReport(a.range, a.approvalCode),
+      'history.receipts': (a) => {
+        const own = this.receiptScope(a.approvalCode);
+        return listReceipts(db_, { range: checkRange(a.range), search: a.search, userId: own === null ? a.userId ?? null : null, method: a.method ?? null }, own);
+      },
+      'history.receipt': (a) => {
+        const own = this.receiptScope(a.approvalCode);
+        const sale = db_.get<{ id: number; cashier_id: number; rep_id: number }>('SELECT id, cashier_id, rep_id FROM sales WHERE id = ?', Number(a.saleId));
+        if (!sale || (own !== null && sale.cashier_id !== own && sale.rep_id !== own)) throw new AppError('not_found', 'Receipt not found.');
+        const receipt = getReceipt(db_, { saleId: sale.id }, getSettings(db_).sales.returnDays, this.now());
+        const refunds = db_.all<{ refund_no: number; created_at: string; total_fils: number; method: string; user: string }>(
+          'SELECT f.refund_no, f.created_at, f.total_fils, f.method, u.name AS user FROM refunds f JOIN users u ON u.id = f.user_id WHERE f.sale_id = ? ORDER BY f.id',
+          sale.id,
+        );
+        return { receipt, refunds: refunds.map((r) => ({ refundNo: r.refund_no, createdAt: r.created_at, totalFils: r.total_fils, method: r.method, userName: r.user })) };
+      },
+      'history.itemsSold': (a) => this.buildItemsSold(a.range, Boolean(a.grouped), a.approvalCode),
+      'inv.itemDetails': (a) => {
+        this.guard('inventory.view');
+        return itemDetails(db_, Number(a.productId), this.canSeeCost(), this.now());
+      },
       'backup.status': () => {
         this.anyOf(['backup.run', 'backup.configure', 'backup.restore']);
         return this.backups.status();
@@ -867,6 +890,28 @@ export class Api {
           tables = checksTables(rep, ctx);
           html = checksReportPage(rep, ctx, accent);
           base = rep.range.from === rep.range.to ? `checks-${rep.range.from}` : `checks-${rep.range.from}-to-${rep.range.to}`;
+        } else if (a.kind === 'items') {
+          const full = this.buildItemsSold(a.range, Boolean(a.grouped), a.approvalCode);
+          // The same rows as on screen: search and category filter applied.
+          const q = String(a.search ?? '').trim().toLowerCase();
+          const rows = full.rows.filter(
+            (r) => (!a.categoryId || r.categoryId === a.categoryId) && (!q || `${r.nameEn} ${r.nameAr} ${r.barcode}`.toLowerCase().includes(q)),
+          );
+          const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((x, r) => x + f(r), 0);
+          const rep = {
+            ...full,
+            rows,
+            totals: {
+              soldQty: sum((r) => r.soldQty), returnedQty: sum((r) => r.returnedQty), netQty: sum((r) => r.netQty), salesFils: sum((r) => r.salesFils),
+              costFils: full.totals.costFils === null ? null : sum((r) => r.costFils ?? 0),
+              profitFils: full.totals.profitFils === null ? null : sum((r) => r.profitFils ?? 0),
+            },
+          };
+          title = ctx.t('hs.itemsTitle');
+          period = formatRange(rep.range, ctx);
+          tables = itemsSoldTables(rep, ctx);
+          html = itemsSoldPage(rep, ctx, accent);
+          base = rep.range.from === rep.range.to ? `items-sold-${rep.range.from}` : `items-sold-${rep.range.from}-to-${rep.range.to}`;
         } else if (a.kind === 'stock') {
           const rep = this.buildStockReport(a.approvalCode);
           title = ctx.t('rpt.stockValue');
@@ -929,6 +974,27 @@ export class Api {
         return { ok: true as const };
       },
     };
+  }
+
+  /**
+   * Whose receipts someone may see: null = everyone's. Without the permission (or its approval)
+   * a person sees the receipts they rang up or were credited with.
+   */
+  private receiptScope(approvalCode?: string | null): number | null {
+    const s = this.requireSession();
+    const level = sessionLevel(this.db, s, 'sales.view_receipts');
+    if (level === 'allowed') return null;
+    if (level === 'approval' && approvalCode) {
+      this.guard('sales.view_receipts', approvalCode);
+      return null;
+    }
+    return s.userId;
+  }
+
+  private buildItemsSold(range: unknown, grouped: boolean, approvalCode?: string | null) {
+    const s = this.requireSession();
+    this.guard('report.view_sales_totals', approvalCode);
+    return itemsSold(this.db, checkRange(range), { grouped, profit: sessionLevel(this.db, s, 'report.view_profit') === 'allowed' });
   }
 
   private buildSalesReport(range: unknown, approvalCode?: string | null) {

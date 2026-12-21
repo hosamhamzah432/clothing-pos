@@ -62,6 +62,7 @@ export const ACTIONS = [
   { key: 'inventory.export', group: 'inventory' },
   // Reports
   { key: 'report.view_sales_totals', group: 'reports' },
+  { key: 'sales.view_receipts', group: 'reports' },
   { key: 'report.view_profit', group: 'reports' },
   { key: 'report.view_by_rep', group: 'reports' },
   { key: 'report.view_inventory_value', group: 'reports' },
@@ -123,6 +124,7 @@ const MANAGER_DEFAULTS: Partial<Record<ActionKey, Level>> = {
   'shift.close_z': 'allowed',
   'barcode.print_labels': 'allowed',
   'report.view_sales_totals': 'allowed',
+  'sales.view_receipts': 'allowed',
   'report.view_by_rep': 'allowed',
   'report.view_discrepancies': 'allowed',
   'expense.create': 'allowed',
@@ -179,6 +181,7 @@ const SALES_REP_DEFAULTS: Partial<Record<ActionKey, Level>> = {
   'shift.x_report': 'approval',
   'shift.close_z': 'approval',
   'report.view_sales_totals': 'approval',
+  'sales.view_receipts': 'approval',
   'barcode.print_labels': 'approval',
   'expense.create': 'approval',
   // Everything else: not allowed

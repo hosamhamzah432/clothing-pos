@@ -189,6 +189,8 @@ export interface StockQuery {
   lowStock?: boolean;
   /** Only items with units in the outside storage. */
   outside?: boolean;
+  sort?: 'name' | 'qty' | 'sold' | 'price';
+  desc?: boolean;
   includeArchived?: boolean;
   limit?: number;
   offset?: number;
@@ -215,9 +217,18 @@ export function listStock(db: Db, q: StockQuery, showCost: boolean): { rows: Sto
   const total = db.get<{ n: number }>(`SELECT COUNT(*) AS n ${from} ${whereSql}`, ...params)?.n ?? 0;
   const limit = Math.min(Math.max(q.limit ?? 100, 1), 500);
   const offset = Math.max(q.offset ?? 0, 0);
-  const rows = db.all<VariantDbRow & { category_id: number; name_en: string; name_ar: string; type: string; brand: string; p_active: number }>(
-    `SELECT v.*, p.category_id, p.name_en, p.name_ar, p.type, p.brand, p.is_active AS p_active ${from} ${whereSql}
-      ORDER BY p.name_en, p.id, v.id LIMIT ? OFFSET ?`,
+  // Pieces sold since the size/color was added, less those returned (voided sales don't count).
+  const soldSql = `(SELECT COALESCE(SUM(i.qty - i.returned_qty), 0) FROM sale_items i JOIN sales s ON s.id = i.sale_id
+                     WHERE i.variant_id = v.id AND s.status = 'completed')`;
+  const dir = q.desc ? 'DESC' : 'ASC';
+  const order =
+    q.sort === 'sold' ? `sold_qty ${dir}, p.name_en, v.id`
+    : q.sort === 'qty' ? `v.qty_on_hand ${dir}, p.name_en, v.id`
+    : q.sort === 'price' ? `v.price_fils ${dir}, p.name_en, v.id`
+    : `p.name_en ${dir}, p.id, v.id`;
+  const rows = db.all<VariantDbRow & { category_id: number; name_en: string; name_ar: string; type: string; brand: string; p_active: number; sold_qty: number }>(
+    `SELECT v.*, p.category_id, p.name_en, p.name_ar, p.type, p.brand, p.is_active AS p_active, ${soldSql} AS sold_qty ${from} ${whereSql}
+      ORDER BY ${order} LIMIT ? OFFSET ?`,
     ...params,
     limit,
     offset,
@@ -228,7 +239,7 @@ export function listStock(db: Db, q: StockQuery, showCost: boolean): { rows: Sto
       variantId: r.id, productId: r.product_id, categoryId: r.category_id, nameEn: r.name_en, nameAr: r.name_ar,
       type: r.type, brand: r.brand, size: r.size, color: r.color, barcode: r.barcode,
       costFils: showCost ? r.cost_fils : null, priceFils: r.price_fils, qtyOnHand: r.qty_on_hand, qtyOutside: r.qty_outside ?? 0,
-      reorderLevel: r.reorder_level, isActive: r.is_active === 1 && r.p_active === 1,
+      reorderLevel: r.reorder_level, isActive: r.is_active === 1 && r.p_active === 1, soldQty: r.sold_qty,
     })),
   };
 }

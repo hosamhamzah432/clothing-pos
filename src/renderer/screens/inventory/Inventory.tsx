@@ -67,7 +67,7 @@ export function Inventory() {
           ))}
         </nav>
       </header>
-      {current === 'items' && <ItemsTab can={can} />}
+      {current === 'items' && <ItemsTab can={can} onPrintLabels={toLabels} />}
       {current === 'categories' && <CategoriesTab canManage={can('category.manage')} />}
       {current === 'storage' && <StorageTab onPrintLabels={toLabels} />}
       {current === 'receive' && <ReceiveTab onPrintLabels={toLabels} />}

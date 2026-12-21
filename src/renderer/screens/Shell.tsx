@@ -12,6 +12,7 @@ import type { MessageKey } from '../i18n/i18n.ts';
 import { EXTERNAL_REMINDER_DAYS } from '../../shared/backup.ts';
 import type { Level } from '../../shared/permissions.ts';
 import { SummaryView } from './SummaryView.tsx';
+import { RETURN_EVENT } from './sell/returnRequest.ts';
 
 type Page = 'sell' | 'inventory' | 'reports' | 'expenses' | 'settings';
 const PAGES: { id: Page; label: MessageKey }[] = [
@@ -75,6 +76,12 @@ export function Shell() {
   const [levels, setLevels] = useState<Record<string, Level>>({});
   useIdleLock();
   useBackupReminder(session.userId);
+  // "Return items" on a receipt in Reports takes the person to the till.
+  useEffect(() => {
+    const go = () => setPage('sell');
+    window.addEventListener(RETURN_EVENT, go);
+    return () => window.removeEventListener(RETURN_EVENT, go);
+  }, []);
   useEffect(() => {
     if (session.mode === 'privacy') return;
     void callRaw('access.levels', { actions: ['inventory.view', 'barcode.print_labels', 'storage.manage'] }).then((r) => r.ok && setLevels(r.data));

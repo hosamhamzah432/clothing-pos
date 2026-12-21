@@ -14,6 +14,7 @@ import { CartDiscountDialog, CustomerDialog, HeldDialog, HoldDialog, LineDialog,
 import { PayDialog } from './PayDialog.tsx';
 import { ReceiptDialog } from './ReceiptDialog.tsx';
 import { ReturnDialog } from './ReturnDialog.tsx';
+import { takeReturnRequest } from './returnRequest.ts';
 import { ShiftMenu } from './ShiftMenu.tsx';
 
 type Dialog =
@@ -26,7 +27,7 @@ type Dialog =
   | { kind: 'held' }
   | { kind: 'pay' }
   | { kind: 'receipt'; receipt: Receipt }
-  | { kind: 'return' }
+  | { kind: 'return'; receiptNo?: number }
   | null;
 
 export function Checkout({ levels, shift, active, onShiftClosed }: { levels: Record<string, Level>; shift: OpenShiftInfo; active: boolean; onShiftClosed(): void }) {
@@ -44,6 +45,16 @@ export function Checkout({ levels, shift, active, onShiftClosed }: { levels: Rec
   const settings = status.settings.sales;
 
   const can = (a: ActionKey) => levels[a] !== undefined && levels[a] !== 'denied';
+
+  // "Return items" pressed on a receipt in Reports: open the return dialog with it.
+  useEffect(() => {
+    if (Object.keys(levels).length === 0) return;
+    const n = takeReturnRequest();
+    if (n === null) return;
+    if (can('refund.create') || can('exchange.create')) setDialog({ kind: 'return', receiptNo: n });
+    else toast(t('error.denied'), 'error');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [levels]);
 
   useEffect(() => {
     run('inv.categories', {}).then(setCategories, () => setCategories([]));
@@ -507,6 +518,7 @@ export function Checkout({ levels, shift, active, onShiftClosed }: { levels: Rec
       {dialog?.kind === 'receipt' && <ReceiptDialog receipt={dialog.receipt} onClose={() => { setDialog(null); searchRef.current?.focus(); }} />}
       {dialog?.kind === 'return' && (
         <ReturnDialog
+          initialReceiptNo={dialog.receiptNo}
           canRefund={can('refund.create')}
           canExchange={can('exchange.create')}
           methods={settings.enabledMethods}

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PaymentMethod, Receipt, RefundMethod, RefundResult } from '../../../shared/sales.ts';
 import { refundShare } from '../../../shared/sales.ts';
 import { useApp } from '../../AppContext.tsx';
@@ -8,7 +8,9 @@ import { Icon } from '../../components/Icon.tsx';
 import type { MessageKey } from '../../i18n/i18n.ts';
 import { localName, variantLabel } from '../inventory/names.ts';
 
-export function ReturnDialog({ canRefund, canExchange, methods, onClose, onExchangeCredit }: {
+export function ReturnDialog({ initialReceiptNo, canRefund, canExchange, methods, onClose, onExchangeCredit }: {
+  /** Opened from a receipt in Reports: look it up straight away. */
+  initialReceiptNo?: number;
   canRefund: boolean;
   canExchange: boolean;
   methods: PaymentMethod[];
@@ -25,7 +27,7 @@ export function ReturnDialog({ canRefund, canExchange, methods, onClose, onExcha
       /* shown as a toast */
     }
   };
-  const [no, setNo] = useState('');
+  const [no, setNo] = useState(initialReceiptNo ? String(initialReceiptNo) : '');
   const [sale, setSale] = useState<Receipt | null>(null);
   const [qty, setQty] = useState<Record<number, number>>({});
   const [restock, setRestock] = useState<Record<number, boolean>>({});
@@ -35,8 +37,8 @@ export function ReturnDialog({ canRefund, canExchange, methods, onClose, onExcha
   const [result, setResult] = useState<RefundResult | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const find = async () => {
-    const n = Number(no.replace(/\D/g, ''));
+  const find = async (typed?: string) => {
+    const n = Number((typed ?? no).replace(/\D/g, ''));
     if (!n) return;
     try {
       const r = await run('sale.find', { receiptNo: n });
@@ -48,6 +50,11 @@ export function ReturnDialog({ canRefund, canExchange, methods, onClose, onExcha
       setSale(null);
     }
   };
+
+  useEffect(() => {
+    if (initialReceiptNo) void find(String(initialReceiptNo));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const total = sale ? sale.lines.reduce((s, l) => s + (qty[l.id] ? refundShare(l.totalFils, l.qty, l.returnedQty, qty[l.id]) : 0), 0) : 0;
   const pieces = Object.values(qty).reduce((s, n) => s + n, 0);

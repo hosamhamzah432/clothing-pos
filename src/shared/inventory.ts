@@ -66,6 +66,8 @@ export interface StockRow {
   qtyOnHand: number;
   /** Units in the outside storage. */
   qtyOutside: number;
+  /** Pieces sold since added, less returns (in the Items list). */
+  soldQty?: number;
   reorderLevel: number;
   isActive: boolean;
 }

@@ -1,6 +1,7 @@
 // Turns a report into a printable page (PDF) and into tables (Excel, CSV), in English or Arabic.
 import { dayOf, type SalesReport, type StockValueReport } from './reports.ts';
 import type { ChecksReport, Flag } from './checks.ts';
+import type { ItemsSold } from './history.ts';
 import { formatMoney, localizeDigits, type CurrencyFormat, type Digits } from './money.ts';
 import type { Language } from './types.ts';
 
@@ -495,6 +496,49 @@ export function checksReportPage(rep: ChecksReport, ctx: DocContext, accent?: st
       ],
       tables: checksTables(rep, ctx),
       notes: [t('chk.toleranceNote', { amount: cellText({ money: rep.toleranceFils }, ctx) })],
+      accent,
+    },
+    ctx,
+  );
+}
+
+/** The items sold table (after the screen's search and category filter). */
+export function itemsSoldTables(rep: ItemsSold, ctx: DocContext): Table[] {
+  const { t } = ctx;
+  const profit = rep.totals.profitFils !== null;
+  const name = (r: ItemsSold['rows'][number]) => [categoryName(r, ctx), [r.size, r.color].filter(Boolean).join(' · ')].filter(Boolean).join(' — ');
+  return [
+    {
+      title: t('hs.itemsTitle'),
+      columns: [t('inv.item'), t('inv.barcode'), t('hs.sold'), t('hs.returned'), t('hs.net'), t('hs.sales'), t('hs.avgPrice'), ...(profit ? [t('rpt.cost'), t('rpt.profit')] : [])],
+      numeric: [false, false, true, true, true, true, true, ...(profit ? [true, true] : [])],
+      rows: rep.rows.map((r) => [
+        name(r), r.barcode, { int: r.soldQty }, { int: r.returnedQty }, { int: r.netQty }, { money: r.salesFils }, { money: r.avgPriceFils },
+        ...(profit ? [{ money: r.costFils ?? 0 }, { money: r.profitFils ?? 0 }] : []),
+      ] as TableCell[]),
+      total: [
+        t('rpt.total'), '', { int: rep.totals.soldQty }, { int: rep.totals.returnedQty }, { int: rep.totals.netQty }, { money: rep.totals.salesFils }, '',
+        ...(profit ? [{ money: rep.totals.costFils ?? 0 }, { money: rep.totals.profitFils ?? 0 }] : []),
+      ] as TableCell[],
+      widths: [34, 16, 9, 9, 9, 14, 12, ...(profit ? [13, 13] : [])],
+    },
+  ];
+}
+
+export function itemsSoldPage(rep: ItemsSold, ctx: DocContext, accent?: string): string {
+  const { t } = ctx;
+  const money = (f: number) => cellText({ money: f }, ctx);
+  return reportPageHtml(
+    {
+      title: t('hs.itemsTitle'),
+      period: formatRange(rep.range, ctx),
+      headline: [
+        { label: t('hs.net'), value: cellText({ int: rep.totals.netQty }, ctx) },
+        { label: t('hs.sales'), value: money(rep.totals.salesFils) },
+        { label: t('hs.returned'), value: cellText({ int: rep.totals.returnedQty }, ctx) },
+        rep.totals.profitFils !== null ? { label: t('rpt.profit'), value: money(rep.totals.profitFils) } : { label: t('hs.lines'), value: cellText({ int: rep.rows.length }, ctx) },
+      ],
+      tables: itemsSoldTables(rep, ctx),
       accent,
     },
     ctx,

@@ -8,11 +8,13 @@ import { Modal } from '../../components/Modal.tsx';
 import { Field } from '../../components/Field.tsx';
 import type { MessageKey } from '../../i18n/i18n.ts';
 import { ItemEditor } from './ItemEditor.tsx';
+import { ItemDetailsDialog } from './ItemDetails.tsx';
+import type { LabelRequest } from './LabelsTab.tsx';
 import { localName, variantLabel } from './names.ts';
 
 const PAGE = 100;
 
-export function ItemsTab({ can }: { can(a: ActionKey): boolean }) {
+export function ItemsTab({ can, onPrintLabels }: { can(a: ActionKey): boolean; onPrintLabels?(req: LabelRequest): void }) {
   const { t, run, language, money, num } = useApp();
   const [categories, setCategories] = useState<Category[]>([]);
   const [search, setSearch] = useState('');
@@ -25,10 +27,24 @@ export function ItemsTab({ can }: { can(a: ActionKey): boolean }) {
   const [editing, setEditing] = useState<number | 'new' | null>(null);
   const [adjusting, setAdjusting] = useState<StockRow | null>(null);
   const [history, setHistory] = useState<StockRow | null>(null);
+  const [details, setDetails] = useState<number | null>(null);
+  const [sort, setSort] = useState<{ by: 'name' | 'qty' | 'sold' | 'price'; desc: boolean }>({ by: 'name', desc: false });
+  const sortBy = (by: 'name' | 'qty' | 'sold' | 'price') => {
+    setSort((cur) => (cur.by === by ? { by, desc: !cur.desc } : { by, desc: by !== 'name' }));
+    setOffset(0);
+  };
+  const sortHead = (by: 'name' | 'qty' | 'sold' | 'price', label: string, num = true) => (
+    <th className={num ? 'num' : ''} aria-sort={sort.by === by ? (sort.desc ? 'descending' : 'ascending') : 'none'}>
+      <button type="button" className="th-sort" onClick={() => sortBy(by)}>
+        {label}
+        {sort.by === by && <span aria-hidden="true">{sort.desc ? ' ▾' : ' ▴'}</span>}
+      </button>
+    </th>
+  );
 
   const load = useCallback(() => {
-    run('inv.stock', { search: query, categoryId, lowStock, includeArchived: archived, limit: PAGE, offset }).then(setData, () => setData({ rows: [], total: 0, canSeeCost: false }));
-  }, [run, query, categoryId, lowStock, archived, offset]);
+    run('inv.stock', { search: query, categoryId, lowStock, includeArchived: archived, limit: PAGE, offset, sort: sort.by, desc: sort.desc }).then(setData, () => setData({ rows: [], total: 0, canSeeCost: false }));
+  }, [run, query, categoryId, lowStock, archived, offset, sort.by, sort.desc]);
 
   useEffect(load, [load]);
   useEffect(() => {
@@ -108,12 +124,13 @@ export function ItemsTab({ can }: { can(a: ActionKey): boolean }) {
           <table className="table">
             <thead>
               <tr>
-                <th>{t('inv.item')}</th>
+                {sortHead('name', t('inv.item'), false)}
                 <th>{t('inv.size')} · {t('inv.color')}</th>
                 <th>{t('inv.barcode')}</th>
-                <th className="num">{t('inv.price')}</th>
+                {sortHead('price', t('inv.price'))}
                 {data.canSeeCost && <th className="num">{t('inv.cost')}</th>}
-                <th className="num">{t('inv.qty')}</th>
+                {sortHead('qty', t('inv.qty'))}
+                {sortHead('sold', t('hs.soldSince'))}
                 {showOutside && <th className="num">{t('st.outside')}</th>}
                 <th />
               </tr>
@@ -127,7 +144,7 @@ export function ItemsTab({ can }: { can(a: ActionKey): boolean }) {
                   <tr key={r.variantId} className={`${r.isActive ? '' : 'row-dim'} ${first ? 'row-group' : 'row-cont'}`}>
                     <td>
                       {first && (
-                        <button type="button" className="item-cell" onClick={() => canEdit && setEditing(r.productId)} disabled={!canEdit}>
+                        <button type="button" className="item-cell" onClick={() => setDetails(r.productId)} title={t('hs.openDetails')}>
                           {cat && <CategoryBadge iconKey={cat.iconKey} color={cat.color} size={32} />}
                           <span>
                             <span className="strong">{localName(r, language)}</span>
@@ -143,6 +160,7 @@ export function ItemsTab({ can }: { can(a: ActionKey): boolean }) {
                     <td className="num">
                       <span className={low ? 'qty qty-low' : 'qty'}>{num(r.qtyOnHand)}</span>
                     </td>
+                    <td className="num muted">{num(r.soldQty ?? 0)}</td>
                     {showOutside && <td className="num muted">{r.qtyOutside ? num(r.qtyOutside) : '—'}</td>}
                     <td className="row-actions-cell">
                       <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHistory(r)}>{t('inv.history')}</button>
@@ -178,6 +196,14 @@ export function ItemsTab({ can }: { can(a: ActionKey): boolean }) {
       )}
       {adjusting && <AdjustDialog row={adjusting} onClose={() => setAdjusting(null)} onDone={() => { setAdjusting(null); load(); }} />}
       {history && <HistoryDialog row={history} onClose={() => setHistory(null)} />}
+      {details !== null && (
+        <ItemDetailsDialog
+          productId={details}
+          onClose={() => setDetails(null)}
+          onEdit={canEdit ? () => { setEditing(details); setDetails(null); } : undefined}
+          onPrintLabels={onPrintLabels}
+        />
+      )}
     </div>
   );
 }
@@ -226,7 +252,7 @@ function AdjustDialog({ row, onClose, onDone }: { row: StockRow; onClose(): void
   );
 }
 
-function HistoryDialog({ row, onClose }: { row: StockRow; onClose(): void }) {
+export function HistoryDialog({ row, onClose }: { row: StockRow; onClose(): void }) {
   const { t, run, language, num } = useApp();
   const [moves, setMoves] = useState<Movement[] | null>(null);
   useEffect(() => {
