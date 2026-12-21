@@ -727,7 +727,7 @@ export class Api {
       },
       'report.sales': (a) => this.buildSalesReport(a.range, a.approvalCode),
       'history.receipts': (a) => {
-        const own = this.receiptScope(a.approvalCode);
+        const own = this.receiptScope(a.approvalCode, Boolean(a.all));
         return listReceipts(db_, { range: checkRange(a.range), search: a.search, userId: own === null ? a.userId ?? null : null, method: a.method ?? null }, own);
       },
       'history.receipt': (a) => {
@@ -980,16 +980,22 @@ export class Api {
    * Whose receipts someone may see: null = everyone's. Without the permission (or its approval)
    * a person sees the receipts they rang up or were credited with.
    */
-  private receiptScope(approvalCode?: string | null): number | null {
+  private receiptScope(approvalCode?: string | null, wantAll = false): number | null {
     const s = this.requireSession();
     const level = sessionLevel(this.db, s, 'sales.view_receipts');
     if (level === 'allowed') return null;
-    if (level === 'approval' && approvalCode) {
+    if (level === 'approval' && this.receiptsApprovedFor === s.id) return null;
+    if (level === 'approval' && (approvalCode || wantAll)) {
+      // Asks for a manager's username and PIN; once given, it holds until this person signs out.
       this.guard('sales.view_receipts', approvalCode);
+      this.receiptsApprovedFor = s.id;
       return null;
     }
     return s.userId;
   }
+
+  /** The session a manager approved to see everyone's receipts. */
+  private receiptsApprovedFor: number | null = null;
 
   private buildItemsSold(range: unknown, grouped: boolean, approvalCode?: string | null) {
     const s = this.requireSession();

@@ -1330,6 +1330,8 @@ export const en = {
   'hs.noBatches': 'No stock has been added yet.',
   'hs.how': 'How',
   'actions.sales.view_receipts': 'See everyone’s receipts',
+  'hs.showAll': 'Show everyone’s (needs approval)',
+  'hs.truncated': 'Showing the newest 2,000 receipts. Choose fewer days or search to see older ones; the totals above cover all of them.',
 } as const;
 
 export type MessageKey = keyof typeof en;

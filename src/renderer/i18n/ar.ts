@@ -1332,4 +1332,6 @@ export const ar: Record<MessageKey, string> = {
   'hs.noBatches': 'لم تُضف بضاعة بعد.',
   'hs.how': 'الطريقة',
   'actions.sales.view_receipts': 'رؤية إيصالات الجميع',
+  'hs.showAll': 'عرض إيصالات الجميع (يحتاج موافقة)',
+  'hs.truncated': 'تظهر أحدث ٢٠٠٠ إيصال. اختر أياماً أقل أو ابحث لرؤية الأقدم؛ الإجماليات في الأعلى تشملها كلها.',
 };

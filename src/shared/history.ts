@@ -22,6 +22,8 @@ export interface ReceiptList {
   range: DateRange;
   /** False when the person sees only the receipts they made or were credited with. */
   all: boolean;
+  /** The list stops at 2000 receipts; the totals still cover the whole period. */
+  truncated: boolean;
   rows: ReceiptListRow[];
   /** Totals for completed sales and returns made in the period (filters applied to rows only). */
   totals: {

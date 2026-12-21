@@ -96,6 +96,7 @@ export function listReceipts(db: Db, q: ReceiptQuery, ownUserId: number | null):
   return {
     range: q.range,
     all: ownUserId === null,
+    truncated: rows.length >= MAX_RECEIPTS,
     rows,
     totals: {
       receipts: sums.n ?? 0,
@@ -114,7 +115,7 @@ export function listReceipts(db: Db, q: ReceiptQuery, ownUserId: number | null):
 interface LineRow {
   variant_id: number | null; product_id: number | null; category_id: number | null; name_en: string; name_ar: string;
   pname_en: string | null; pname_ar: string | null; size: string; color: string; barcode: string;
-  qty: number; amount: number; cost: number; tax: number; returned: number;
+  qty: number; amount: number; cost: number; sale_total: number; sale_tax: number; returned: number;
 }
 
 /** Every item sold in a period (sold, returned, net, sales, average price, cost and profit). */
@@ -124,14 +125,14 @@ export function itemsSold(db: Db, range: DateRange, opts: { grouped: boolean; pr
   const lines = db.all<LineRow>(
     `SELECT i.variant_id, v.product_id, i.category_id, i.name_en, i.name_ar, p.name_en AS pname_en, p.name_ar AS pname_ar,
             i.size, i.color, i.barcode, i.qty, i.line_total_fils AS amount, i.qty * i.unit_cost_fils AS cost,
-            CASE WHEN s.total_fils > 0 THEN i.line_total_fils * s.tax_fils * 1.0 / s.total_fils ELSE 0 END AS tax, 0 AS returned
+            s.total_fils AS sale_total, s.tax_fils AS sale_tax, 0 AS returned
        FROM sale_items i JOIN sales s ON s.id = i.sale_id
        LEFT JOIN product_variants v ON v.id = i.variant_id LEFT JOIN products p ON p.id = v.product_id
       WHERE s.status = 'completed' AND s.created_at >= ? AND s.created_at < ?
      UNION ALL
      SELECT i.variant_id, v.product_id, i.category_id, i.name_en, i.name_ar, p.name_en, p.name_ar,
             i.size, i.color, i.barcode, 0, -ri.amount_fils, -ri.qty * i.unit_cost_fils,
-            CASE WHEN s.total_fils > 0 THEN -ri.amount_fils * s.tax_fils * 1.0 / s.total_fils ELSE 0 END, ri.qty
+            s.total_fils, s.tax_fils, ri.qty
        FROM refund_items ri JOIN refunds r ON r.id = ri.refund_id JOIN sale_items i ON i.id = ri.sale_item_id
        JOIN sales s ON s.id = i.sale_id
        LEFT JOIN product_variants v ON v.id = i.variant_id LEFT JOIN products p ON p.id = v.product_id
@@ -163,7 +164,8 @@ export function itemsSold(db: Db, range: DateRange, opts: { grouped: boolean; pr
     r.soldQty += l.qty;
     r.returnedQty += l.returned;
     r.salesFils += l.amount;
-    r.tax += l.tax;
+    // Each line's tax share is rounded, exactly as the sales report does.
+    r.tax += l.sale_total > 0 ? Math.round((l.amount * l.sale_tax) / l.sale_total) : 0;
     r.cost += l.cost;
   }
   const out: SoldRow[] = [...rows.values()].map(({ tax, cost, ...r }) => {
@@ -222,7 +224,7 @@ export function itemDetails(db: Db, productId: number, canSeeCost: boolean, now 
     db.all<{ variant_id: number; qty: number; amount: number; list: number; cost: number; tax: number }>(
       `SELECT i.variant_id, SUM(i.qty) AS qty, SUM(i.line_total_fils) AS amount, SUM(i.qty * i.list_price_fils) AS list,
               SUM(i.qty * i.unit_cost_fils) AS cost,
-              SUM(CASE WHEN s.total_fils > 0 THEN i.line_total_fils * s.tax_fils * 1.0 / s.total_fils ELSE 0 END) AS tax
+              SUM(CASE WHEN s.total_fils > 0 THEN ROUND(i.line_total_fils * s.tax_fils * 1.0 / s.total_fils) ELSE 0 END) AS tax
          FROM sale_items i JOIN sales s ON s.id = i.sale_id
         WHERE s.status = 'completed' AND i.variant_id IN (${marks}) GROUP BY i.variant_id`,
       ...ids,
@@ -231,7 +233,7 @@ export function itemDetails(db: Db, productId: number, canSeeCost: boolean, now 
   const back = new Map(
     db.all<{ variant_id: number; qty: number; amount: number; cost: number; tax: number }>(
       `SELECT i.variant_id, SUM(ri.qty) AS qty, SUM(ri.amount_fils) AS amount, SUM(ri.qty * i.unit_cost_fils) AS cost,
-              SUM(CASE WHEN s.total_fils > 0 THEN ri.amount_fils * s.tax_fils * 1.0 / s.total_fils ELSE 0 END) AS tax
+              SUM(CASE WHEN s.total_fils > 0 THEN ROUND(ri.amount_fils * s.tax_fils * 1.0 / s.total_fils) ELSE 0 END) AS tax
          FROM refund_items ri JOIN sale_items i ON i.id = ri.sale_item_id JOIN sales s ON s.id = i.sale_id
         WHERE i.variant_id IN (${marks}) GROUP BY i.variant_id`,
       ...ids,
@@ -362,7 +364,7 @@ export function itemDetails(db: Db, productId: number, canSeeCost: boolean, now 
     },
     firstSaleAt: firstLast.first,
     lastSaleAt: firstLast.last,
-    daysSinceLastSale: firstLast.last ? Math.max(0, Math.floor((now - Date.parse(firstLast.last)) / DAY_MS)) : null,
+    daysSinceLastSale: firstLast.last ? Math.max(0, Math.round((startOfDay(today).getTime() - startOfDay(dayOf(new Date(firstLast.last))).getTime()) / DAY_MS)) : null,
     last30Qty,
     sellThroughBp: netQty + shopUnits + outsideUnits > 0 ? Math.round((Math.max(netQty, 0) * 10000) / (Math.max(netQty, 0) + shopUnits + outsideUnits)) : null,
     daysOfStock: last30Qty > 0 ? Math.round(shopUnits / (last30Qty / 30)) : null,

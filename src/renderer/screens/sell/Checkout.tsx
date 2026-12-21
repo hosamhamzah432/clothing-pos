@@ -14,7 +14,7 @@ import { CartDiscountDialog, CustomerDialog, HeldDialog, HoldDialog, LineDialog,
 import { PayDialog } from './PayDialog.tsx';
 import { ReceiptDialog } from './ReceiptDialog.tsx';
 import { ReturnDialog } from './ReturnDialog.tsx';
-import { takeReturnRequest } from './returnRequest.ts';
+import { RETURN_EVENT, takeReturnRequest } from './returnRequest.ts';
 import { ShiftMenu } from './ShiftMenu.tsx';
 
 type Dialog =
@@ -46,13 +46,19 @@ export function Checkout({ levels, shift, active, onShiftClosed }: { levels: Rec
 
   const can = (a: ActionKey) => levels[a] !== undefined && levels[a] !== 'denied';
 
-  // "Return items" pressed on a receipt in Reports: open the return dialog with it.
+  // "Return items" pressed on a receipt in Reports: open the return dialog with it. The till stays
+  // mounted while other pages show, so it listens for the request as well as checking on start.
   useEffect(() => {
     if (Object.keys(levels).length === 0) return;
-    const n = takeReturnRequest();
-    if (n === null) return;
-    if (can('refund.create') || can('exchange.create')) setDialog({ kind: 'return', receiptNo: n });
-    else toast(t('error.denied'), 'error');
+    const take = () => {
+      const n = takeReturnRequest();
+      if (n === null) return;
+      if (can('refund.create') || can('exchange.create')) setDialog({ kind: 'return', receiptNo: n });
+      else toast(t('error.denied'), 'error');
+    };
+    take();
+    window.addEventListener(RETURN_EVENT, take);
+    return () => window.removeEventListener(RETURN_EVENT, take);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [levels]);
 

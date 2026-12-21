@@ -80,9 +80,15 @@ test('a sales rep sees only their own receipts unless approved', async () => {
   assert.deepEqual(mine.people, []);
   const other = await api.call('history.receipt', { saleId: c.id - 1 });
   assert.equal(!other.ok && other.error.code, 'not_found');
-  const approved = await ok(api.call('history.receipts', { range: day(), approvalCode: 'hosam:1234' }));
+  const ask = await api.call('history.receipts', { range: day(), all: true });
+  assert.equal(!ask.ok && ask.error.code, 'approval_required', 'asking for everyone’s receipts asks for approval');
+  const approved = await ok(api.call('history.receipts', { range: day(), all: true, approvalCode: 'hosam:1234' }));
   assert.equal(approved.rows.length, 3);
-  const bad = await api.call('history.receipts', { range: day(), approvalCode: 'hosam:0000' });
+  assert.equal((await ok(api.call('history.receipts', { range: day() }))).rows.length, 3, 'the approval holds until they sign out');
+  await ok(api.call('history.receipt', { saleId: c.id - 1 }));
+  await ok(api.call('auth.login', { username: 'omar', code: '5555' }));
+  assert.equal((await ok(api.call('history.receipts', { range: day() }))).rows.length, 1, 'a new sign-in starts over');
+  const bad = await api.call('history.receipts', { range: day(), all: true, approvalCode: 'hosam:0000' });
   assert.ok(!bad.ok);
 });
 

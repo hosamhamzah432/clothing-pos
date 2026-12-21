@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ItemsSold, ReceiptList, SoldRow } from '../../../shared/history.ts';
 import { PAYMENT_METHODS, type PaymentMethod, type Receipt } from '../../../shared/sales.ts';
 import { useApp } from '../../AppContext.tsx';
@@ -24,22 +24,24 @@ export function ReceiptsView({ period }: { period: Period }) {
   const [userId, setUserId] = useState<number | null>(null);
   const [method, setMethod] = useState<PaymentMethod | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  const [askAll, setAskAll] = useState(false);
+  const closeReceipt = useCallback(() => setOpen(null), []);
   const locale = language === 'ar' ? 'ar-JO-u-nu-latn' : 'en-GB';
   const multiDay = period.range.from !== period.range.to;
 
   useEffect(() => {
     let live = true;
     const id = window.setTimeout(() => {
-      run('history.receipts', { range: period.range, search: search.trim(), userId, method }, { quiet: true }).then(
+      run('history.receipts', { range: period.range, search: search.trim(), userId, method, all: askAll }, { quiet: !askAll }).then(
         (r) => live && (setData(r), setFailed(false)),
-        () => live && setFailed(true),
+        () => live && (askAll ? setAskAll(false) : setFailed(true)),
       );
     }, search ? 250 : 0);
     return () => {
       live = false;
       window.clearTimeout(id);
     };
-  }, [run, period.range, search, userId, method]);
+  }, [run, period.range, search, userId, method, askAll]);
 
   const time = (iso: string) => num(new Date(iso).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }));
   const day = (iso: string) => num(new Date(iso).toLocaleDateString(locale, { day: 'numeric', month: 'short' }));
@@ -50,7 +52,13 @@ export function ReceiptsView({ period }: { period: Period }) {
       {failed && <p className="muted empty">{t('rpt.couldNotLoad')}</p>}
       {data && (
         <>
-          {!data.all && <p className="muted small">{t('hs.onlyMine')}</p>}
+          {!data.all && (
+            <p className="muted small inline-field">
+              {t('hs.onlyMine')}
+              <button type="button" className="link-btn" onClick={() => setAskAll(true)}>{t('hs.showAll')}</button>
+            </p>
+          )}
+          {data.truncated && <p className="callout">{t('hs.truncated')}</p>}
           <div className="kpi-row">
             <div className="kpi kpi-hero">
               <span className="stat-label">{t('rpt.netSales')}</span>
@@ -133,7 +141,7 @@ export function ReceiptsView({ period }: { period: Period }) {
           </div>
         </>
       )}
-      {open !== null && <ReceiptModal saleId={open} onClose={() => setOpen(null)} />}
+      {open !== null && <ReceiptModal saleId={open} onClose={closeReceipt} />}
     </div>
   );
 }

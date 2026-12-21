@@ -223,7 +223,7 @@ export interface ApiMethods {
   'remote.revoke': { args: WithApproval & { id: number }; result: RemoteStatus };
   'checks.report': { args: WithApproval & { range: DateRange }; result: ChecksReport };
   'checks.review': { args: WithApproval & { kind: string; refId: number; note: string; range: DateRange }; result: { ok: true } };
-  'history.receipts': { args: WithApproval & { range: DateRange; search?: string; userId?: number | null; method?: PaymentMethod | null }; result: ReceiptList };
+  'history.receipts': { args: WithApproval & { range: DateRange; search?: string; userId?: number | null; method?: PaymentMethod | null; all?: boolean }; result: ReceiptList };
   'history.receipt': {
     args: WithApproval & { saleId: number };
     result: { receipt: Receipt; refunds: { refundNo: number; createdAt: string; totalFils: number; method: string; userName: string }[] };
