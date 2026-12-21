@@ -497,6 +497,12 @@ export const MIGRATIONS: readonly string[] = [
 
   DELETE FROM special_codes;
   `,
+  // 11 — indexes for the receipts list, items sold and item details
+  `
+  CREATE INDEX IF NOT EXISTS idx_refunds_sale ON refunds(sale_id);
+  CREATE INDEX IF NOT EXISTS idx_refund_items_sale_item ON refund_items(sale_item_id);
+  CREATE INDEX IF NOT EXISTS idx_refund_items_refund ON refund_items(refund_id);
+  `,
 ];
 
 export function migrate(db: Db): { from: number; to: number } {

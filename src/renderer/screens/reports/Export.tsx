@@ -13,14 +13,14 @@ export function ExportButtons({ onExport, busy }: { onExport(format: 'pdf' | 'xl
   );
 }
 
-export function useExport(kind: 'sales' | 'stock' | 'checks', range?: DateRange) {
+export function useExport(kind: 'sales' | 'stock' | 'checks' | 'items', range?: DateRange, extra?: { grouped?: boolean; search?: string; categoryId?: number | null }) {
   const { t, run, toast, language } = useApp();
   const [busy, setBusy] = useState(false);
   const go = useCallback(
     async (format: 'pdf' | 'xlsx' | 'csv') => {
       setBusy(true);
       try {
-        const r = await run('report.export', { kind, format, range, language });
+        const r = await run('report.export', { kind, format, range, language, ...extra });
         if (r.path) toast(t('rpt.savedTo', { path: r.path }), 'success');
       } catch {
         /* shown as a toast */
@@ -28,7 +28,8 @@ export function useExport(kind: 'sales' | 'stock' | 'checks', range?: DateRange)
         setBusy(false);
       }
     },
-    [run, kind, range, language, toast, t],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [run, kind, range, language, toast, t, extra?.grouped, extra?.search, extra?.categoryId],
   );
   return { go, busy };
 }

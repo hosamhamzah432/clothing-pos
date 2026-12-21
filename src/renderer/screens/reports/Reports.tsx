@@ -8,11 +8,12 @@ import type { MessageKey } from '../../i18n/i18n.ts';
 import { BarChart, type Bar } from './BarChart.tsx';
 import { PeriodBar, usePeriod, type Period } from './Period.tsx';
 import { ChecksView } from './ChecksView.tsx';
+import { ItemsSoldView, ReceiptsView } from './History.tsx';
 import { ExportButtons, useExport } from './Export.tsx';
 import { ClothingGlyph } from '../../components/ClothingGlyph.tsx';
 import { Icon } from '../../components/Icon.tsx';
 
-type Tab = 'sales' | 'checks' | 'stock';
+type Tab = 'sales' | 'receipts' | 'items' | 'checks' | 'stock';
 
 export function Reports() {
   const { t, run } = useApp();
@@ -24,7 +25,7 @@ export function Reports() {
     run('report.access', undefined).then(
       (a) => {
         setAccess(a);
-        if (a.sales === 'denied') setTab(a.checks !== 'denied' ? 'checks' : 'stock');
+        if (a.sales === 'denied') setTab('receipts');
       },
       () => setAccess({ sales: 'denied', profit: 'denied', byRep: 'denied', stock: 'denied', export: 'denied', checks: 'denied', items: 'denied' }),
     );
@@ -33,6 +34,9 @@ export function Reports() {
   if (!access) return <section className="page"><p className="muted">{t('common.loading')}</p></section>;
   const tabs: { id: Tab; label: MessageKey }[] = [];
   if (access.sales !== 'denied') tabs.push({ id: 'sales', label: 'rpt.tabSales' });
+  // Everyone can see receipts: all of them, or the ones they made.
+  tabs.push({ id: 'receipts', label: 'hs.receiptsTab' });
+  if (access.sales !== 'denied') tabs.push({ id: 'items', label: 'hs.itemsTab' });
   if (access.checks !== 'denied') tabs.push({ id: 'checks', label: 'chk.tab' });
   if (access.stock !== 'denied') tabs.push({ id: 'stock', label: 'rpt.stockValue' });
 
@@ -52,6 +56,8 @@ export function Reports() {
       </header>
       {tabs.length === 0 && <p className="muted empty">{t('rpt.noAccess')}</p>}
       {tab === 'sales' && access.sales !== 'denied' && <SalesView canExport={access.export !== 'denied'} period={period} />}
+      {tab === 'receipts' && <ReceiptsView period={period} />}
+      {tab === 'items' && access.sales !== 'denied' && <ItemsSoldView period={period} canExport={access.export !== 'denied'} />}
       {tab === 'checks' && access.checks !== 'denied' && <ChecksView canExport={access.export !== 'denied'} period={period} />}
       {tab === 'stock' && access.stock !== 'denied' && <StockView canExport={access.export !== 'denied'} />}
     </section>
