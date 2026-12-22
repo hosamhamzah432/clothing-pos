@@ -68,6 +68,8 @@ export interface ApiMethods {
     args: { storeName: string; storeNameAr: string; phone: string; language: Language; adminName: string; adminUsername?: string; adminCode: string };
     result: AppStatus;
   };
+  'setup.counter': { args: { storeName: string; storeNameAr: string; phone: string; language: Language; ownerCode: string }; result: AppStatus };
+  'auth.counterLogin': { args: void; result: AppStatus };
   'auth.login': { args: { username: string; code: string }; result: AppStatus };
   'auth.logout': { args: void; result: AppStatus };
   'auth.usernameFor': { args: { code: string }; result: { username: string } };

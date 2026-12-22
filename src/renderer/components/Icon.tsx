@@ -1,6 +1,7 @@
 // Interface icons: 24px grid, 1.75 stroke, drawn for this app.
 const PATHS: Record<string, string> = {
   sell: 'M4 7h16l-1.3 11.2a2 2 0 0 1-2 1.8H7.3a2 2 0 0 1-2-1.8L4 7Zm4 0V6a4 4 0 0 1 8 0v1',
+  store: 'M4 9.5 5.5 4h13L20 9.5M4 9.5h16M4 9.5a2.7 2.7 0 0 0 5.3 0 2.7 2.7 0 0 0 5.4 0 2.7 2.7 0 0 0 5.3 0M5.5 12v8h13v-8M10 20v-5h4v5',
   inventory: 'M12 3 3.5 7.5v9L12 21l8.5-4.5v-9L12 3Zm0 0v18M3.5 7.5 12 12l8.5-4.5',
   reports: 'M5 20V10m7 10V4m7 16v-7',
   expenses: 'M4 6.5h16v11H4zM4 10h16M8 14.5h3',

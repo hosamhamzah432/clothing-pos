@@ -8,6 +8,8 @@ import { migrate } from './db/migrations.ts';
 import { Api, type Platform } from './api.ts';
 import type { BackupHost } from './backup/manager.ts';
 import { RemoteServer } from './remote/server.ts';
+import { claimStore } from './services/stores.ts';
+import { STORES, isStoreId, type StoreId } from '../shared/stores.ts';
 import type { ApiMethod } from '../shared/api.ts';
 import { listPrinters, openCashDrawer, printLabelsDirect, printReceipt, saveReceiptPdf, saveReportPdf } from './printing/printer.ts';
 
@@ -20,8 +22,8 @@ if (!app.requestSingleInstanceLock()) {
 
 let mainWindow: BrowserWindow | null = null;
 
-function dataDir(): string {
-  const dir = path.join(app.getPath('userData'), 'data');
+function dataDir(store: StoreId): string {
+  const dir = path.join(app.getPath('userData'), STORES[store].folder);
   fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
   return dir;
 }
@@ -34,11 +36,11 @@ function findLogo(dir: string): string | null {
   return null;
 }
 
-function backupHost(dir: string, close: () => void): BackupHost {
+function backupHost(store: StoreId, dir: string, close: () => void): BackupHost {
   return {
     dataDir: dir,
-    // In Documents, where the owner can find them (and copy them by hand if they like).
-    backupsDir: path.join(app.getPath('documents'), 'Clothing POS Backups'),
+    // In Documents, where the owner can find them (and copy them by hand if they like). Each shop has its own folder.
+    backupsDir: path.join(app.getPath('documents'), STORES[store].backups),
     tmpDir: path.join(app.getPath('userData'), 'tmp'),
     appVersion: app.getVersion(),
     inspectDatabase(file) {
@@ -48,6 +50,12 @@ function backupHost(dir: string, close: () => void): BackupHost {
         const ok = raw.pragma('integrity_check', { simple: true }) === 'ok';
         const schema = Number(raw.pragma('user_version', { simple: true }));
         const hasSettings = !!raw.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get();
+        // A backup from the other shop is never put in place of this one.
+        if (hasSettings) {
+          const mark = raw.prepare("SELECT value_json FROM settings WHERE key = '_store_kind'").get() as { value_json: string } | undefined;
+          const owner = mark ? (JSON.parse(mark.value_json) as StoreId) : 'hosam';
+          if (owner !== store) return { ok: false, schema, hasSettings, otherStore: true };
+        }
         return { ok, schema, hasSettings };
       } catch {
         return { ok: false, schema: 0, hasSettings: false };
@@ -98,7 +106,7 @@ function backupHost(dir: string, close: () => void): BackupHost {
   };
 }
 
-function createPlatform(dir: string, close: () => void): Platform {
+function createPlatform(store: StoreId, dir: string, close: () => void): Platform {
   const removeLogo = () => {
     for (const ext of Object.keys(LOGO_TYPES)) fs.rmSync(path.join(dir, 'assets', `logo${ext}`), { force: true });
   };
@@ -110,7 +118,14 @@ function createPlatform(dir: string, close: () => void): Platform {
   };
   return {
     version: app.getVersion(),
-    backupHost: backupHost(dir, close),
+    backupHost: backupHost(store, dir, close),
+    installBrandLogo() {
+      // The black-and-white Assaf Sport logo, for receipts and labels.
+      const source = path.join(__dirname, '../renderer/assaf-logo-print.png');
+      if (store !== 'assaf' || !fs.existsSync(source)) return;
+      removeLogo();
+      fs.copyFileSync(source, path.join(dir, 'assets', 'logo.png'));
+    },
     async chooseFolder() {
       const options = { title: 'Choose the backup drive or folder', properties: ['openDirectory', 'createDirectory'] as ('openDirectory' | 'createDirectory')[] };
       const r = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
@@ -237,17 +252,22 @@ function createWindow() {
   void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'));
 }
 
-app.whenReady().then(() => {
-  const dir = dataDir();
-  let opened: ReturnType<typeof openDatabase>;
-  try {
-    opened = openDatabase(dir);
-  } catch (err) {
-    dialog.showErrorBox('Clothing POS could not open its data', String(err instanceof Error ? err.message : err));
-    app.quit();
-    return;
-  }
-  const closeDb = () => {
+interface Shop {
+  id: StoreId;
+  api: Api;
+  remote: RemoteServer;
+  close(): void;
+}
+
+/** Opens one shop: its own database, phone access and backups. The two never share anything. */
+function openShop(id: StoreId): Shop {
+  const dir = dataDir(id);
+  const opened = openDatabase(dir);
+  claimStore(opened.db, id);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
     try {
       // Fold the journal into the database file before closing.
       opened.raw.pragma('wal_checkpoint(TRUNCATE)');
@@ -260,7 +280,7 @@ app.whenReady().then(() => {
       /* already closed */
     }
   };
-  const platform = createPlatform(dir, closeDb);
+  const platform = createPlatform(id, dir, close);
   // Phones: each paired phone gets its own sign-in (a separate API instance on the same data), read-only.
   const remote = new RemoteServer({
     db: opened.db,
@@ -269,18 +289,61 @@ app.whenReady().then(() => {
   });
   const api = new Api(opened.db, { ...platform, remote });
   void remote.apply();
-  // Automatic backups: shortly after start (so opening stays quick), then checked every hour.
-  setTimeout(() => api.autoBackup(), 30_000);
-  setInterval(() => api.autoBackup(), 60 * 60_000);
+  return { id, api, remote, close };
+}
+
+app.whenReady().then(() => {
+  const shops = new Map<StoreId, Shop>();
+  const shop = (id: StoreId): Shop => {
+    let s = shops.get(id);
+    if (!s) {
+      s = openShop(id);
+      shops.set(id, s);
+    }
+    return s;
+  };
+  try {
+    shop('hosam');
+    // Assaf Sport is opened too once it has been set up, so its phones and backups keep working.
+    if (fs.existsSync(path.join(app.getPath('userData'), STORES.assaf.folder, 'pos.db'))) shop('assaf');
+  } catch (err) {
+    dialog.showErrorBox('Clothing POS could not open its data', String(err instanceof Error ? err.message : err));
+    app.quit();
+    return;
+  }
+  // The shop the till window is showing. It always starts on Hosam Fashion's sign-in.
+  let active: StoreId = 'hosam';
+
+  // Automatic backups for each shop: shortly after start (so opening stays quick), then checked every hour.
+  setTimeout(() => shops.forEach((s) => s.api.autoBackup()), 30_000);
+  setInterval(() => shops.forEach((s) => s.api.autoBackup()), 60 * 60_000);
 
   ipcMain.handle('api', (event, method: ApiMethod, args: unknown) => {
     if (event.sender !== mainWindow?.webContents) {
       return { ok: false, error: { code: 'denied', message: 'Unknown window.' } };
     }
-    return api.call(method, args as never);
+    return shop(active).api.call(method, args as never);
+  });
+
+  // Switching shop: whoever was signed in to the shop being left is signed out first.
+  ipcMain.handle('store', async (event, to: unknown) => {
+    if (event.sender !== mainWindow?.webContents) return { ok: false, error: { code: 'denied', message: 'Unknown window.' } };
+    if (!isStoreId(to)) return { ok: false, error: { code: 'invalid_input', message: 'Unknown shop.' } };
+    try {
+      const next = shop(to);
+      if (to !== active) {
+        await shop(active).api.call('auth.logout', undefined);
+        active = to;
+      }
+      mainWindow?.setTitle(`${STORES[to].nameEn} — Clothing POS`);
+      return { ok: true, data: next.api.status() };
+    } catch (err) {
+      return { ok: false, error: { code: 'conflict', message: err instanceof Error ? err.message : String(err) } };
+    }
   });
 
   createWindow();
+  mainWindow?.setTitle(`${STORES.hosam.nameEn} — Clothing POS`);
 
   app.on('second-instance', () => {
     if (mainWindow) {
@@ -290,9 +353,11 @@ app.whenReady().then(() => {
   });
 
   app.on('before-quit', () => {
-    void remote.stop();
-    api.autoBackup('quit');
-    closeDb();
+    for (const s of shops.values()) {
+      void s.remote.stop();
+      s.api.autoBackup('quit');
+      s.close();
+    }
   });
 });
 

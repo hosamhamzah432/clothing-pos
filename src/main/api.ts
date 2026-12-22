@@ -30,6 +30,8 @@ import {
 import { addToStorage, adjustStock, bringIntoStore, listMovements, receiveStock, setStorageQty } from './services/stock.ts';
 import { addPayroll, deletePayroll, listPayroll, payrollPeople } from './services/payroll.ts';
 import { itemDetails, itemsSold, listReceipts } from './services/history.ts';
+import { checkOwnerCode, counterUserId, setupCounterStore, storeOf } from './services/stores.ts';
+import type { StoreId } from '../shared/stores.ts';
 import { nextInternalBarcode } from './services/barcodes.ts';
 import { applyCount, cancelCount, getCount, listCounts, scanCount, setCounted, startCount } from './services/counts.ts';
 import { closeShift, currentShift, listShifts, openShift, recordCashMovement, requireOpenShift, shiftReport } from './services/shifts.ts';
@@ -86,7 +88,8 @@ export interface Platform {
   readLogoDataUrl(): string | null;
   chooseLogo(): Promise<string | null>;
   removeLogo(): void;
-  /** Shows the system print dialog for an HTML page (barcode labels). */
+  /** Assaf Sport's first run: puts its logo (black and white, for receipts and labels) in its data folder. */
+  installBrandLogo?(): void;
   /** Prints a page. With a printer name it goes straight there at the given page size (mm); without, Windows asks. */
   /** Labels straight to a label printer (TSPL), each label its own HTML page. */
   printLabelsDirect(printer: string, labels: { html: string; copies: number }[], opts: { widthMm: number; heightMm: number; gapMm: number; flip: boolean }): Promise<void>;
@@ -126,6 +129,8 @@ type Handler<M extends ApiMethod> = (args: ApiArgs<M>) => ApiReturn<M> | Promise
 
 export class Api {
   private session: Session | null = null;
+  /** Which shop this database is; decided once, when the Api is made. */
+  private readonly store: StoreId;
   /** Approvals given at the till (e.g. for a discount), used when the sale is completed. */
   private approvals = new Map<string, { sessionId: number; approverId: number; actions: Set<ActionKey>; scope: string; expires: number }>();
   private lastActivity = 0;
@@ -143,6 +148,7 @@ export class Api {
     this.now = opts.now ?? Date.now;
     this.device = opts.device ?? 'till';
     this.auth = new Auth(db, { now: this.now, device: this.device });
+    this.store = storeOf(db);
     this.backups = new BackupManager(db, platform.backupHost, this.now);
 
     const db_ = db;
@@ -153,7 +159,25 @@ export class Api {
         return this.status();
       },
       'setup.run': (a) => {
+        if (this.store !== 'hosam') throw new AppError('denied', 'Use this shop’s own setup.');
         runSetup(db_, a);
+        return this.status();
+      },
+      'setup.counter': (a) => {
+        if (this.store !== 'assaf' || this.device !== 'till') throw new AppError('denied', 'You don’t have access to this.');
+        setupCounterStore(db_, { ...a, ownerCode: checkOwnerCode(a.ownerCode) });
+        this.platform.installBrandLogo?.();
+        this.session = this.auth.loginCounter(counterUserId(db_));
+        this.lastActivity = this.now();
+        return this.status();
+      },
+      'auth.counterLogin': () => {
+        // Only Assaf Sport's till opens without a sign-in; never a phone, never Hosam Fashion.
+        if (this.store !== 'assaf' || this.device !== 'till') throw new AppError('denied', 'You don’t have access to this.');
+        if (isSetupNeeded(db_)) throw new AppError('conflict', 'Finish setting up the store first.');
+        if (this.session) this.auth.logout(this.session);
+        this.session = this.auth.loginCounter(counterUserId(db_));
+        this.lastActivity = this.now();
         return this.status();
       },
       'auth.login': (a) => {
@@ -1200,12 +1224,17 @@ export class Api {
       logoDataUrl: this.platform.readLogoDataUrl(),
       privacyPct: session?.mode === 'privacy' ? privacyPct(this.db) : null,
       version: this.platform.version,
+      store: this.store,
     };
   }
 
   async call<M extends ApiMethod>(method: M, args: ApiArgs<M>): Promise<ApiResult<ApiReturn<M>>> {
     const handler = this.handlers[method] as Handler<M> | undefined;
     if (!handler) return { ok: false, error: { code: 'not_found', message: `Unknown request: ${String(method)}` } };
+    // Payroll and the summary account are Hosam Fashion's only.
+    if (this.store !== 'hosam' && /^(payroll|summary)\./.test(method)) {
+      return { ok: false, error: { code: 'denied', message: 'You don’t have access to this.' } };
+    }
     // The summary view reaches nothing but its own screen.
     if (this.session?.mode === 'privacy' && !SUMMARY_METHODS.has(method)) {
       return { ok: false, error: { code: 'denied', message: 'You don’t have access to this.' } };

@@ -32,12 +32,14 @@ function monthRange(y: number, m: number) {
 
 /** Expenses, with a Payroll tab for the owner (payroll is only ever seen there). */
 export function Expenses() {
-  const { t, run } = useApp();
+  const { t, run, status } = useApp();
   const [owner, setOwner] = useState(false);
   const [tab, setTab] = useState<'expenses' | 'payroll'>('expenses');
   useEffect(() => {
+    // Payroll is Hosam Fashion's only.
+    if (status.store !== 'hosam') return setOwner(false);
     run('access.levels', { actions: ['payroll.manage'] }).then((l) => setOwner(l['payroll.manage'] === 'allowed'), () => setOwner(false));
-  }, [run]);
+  }, [run, status.store]);
   const tabs = owner ? (
     <nav className="tabs" aria-label={t('nav.expenses')}>
       <button type="button" className={tab === 'expenses' ? 'tab on' : 'tab'} aria-current={tab === 'expenses' ? 'page' : undefined} onClick={() => setTab('expenses')}>{t('nav.expenses')}</button>

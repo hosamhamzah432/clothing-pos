@@ -12,6 +12,7 @@ import type { MessageKey } from '../i18n/i18n.ts';
 import { EXTERNAL_REMINDER_DAYS } from '../../shared/backup.ts';
 import type { Level } from '../../shared/permissions.ts';
 import { SummaryView } from './SummaryView.tsx';
+import { ASSAF_LOGO, AssafButton, AssafMark, HosamButton } from './stores.tsx';
 import { RETURN_EVENT } from './sell/returnRequest.ts';
 
 type Page = 'sell' | 'inventory' | 'reports' | 'expenses' | 'settings';
@@ -89,6 +90,7 @@ export function Shell() {
 
   // The hidden summary account sees its own screen and nothing else.
   if (session.mode === 'privacy') return <SummaryView />;
+  const assaf = status.store === 'assaf';
 
   // The stock room is the owner's by default; it shows for anyone who may use part of it.
   const pages = PAGES.filter((p) => p.id !== 'inventory' || ['inventory.view', 'barcode.print_labels', 'storage.manage'].some((a) => levels[a] === 'allowed'));
@@ -97,7 +99,7 @@ export function Shell() {
     <div className="shell">
       <nav className="rail" aria-label={t('app.name')}>
         <div className="selvedge" aria-hidden="true" />
-        <StoreMark size="sm" />
+        {assaf ? <AssafMark /> : <StoreMark size="sm" />}
         <ul className="rail-nav">
           {pages.map((p) => (
             <li key={p.id}>
@@ -108,7 +110,13 @@ export function Shell() {
             </li>
           ))}
         </ul>
+        {!assaf && (
+          <div className="rail-switch">
+            <AssafButton variant="rail" />
+          </div>
+        )}
         <div className="rail-foot">
+          {assaf && <HosamButton />}
           <div className="rail-user">
             <span className="rail-user-name">{session.userName}</span>
             <span className="rail-user-role">{language === 'ar' ? session.roleNameAr : session.roleNameEn}</span>
@@ -123,7 +131,15 @@ export function Shell() {
           </button>
         </div>
       </nav>
-      <div className="content">
+      <div className={assaf ? 'content content-assaf' : 'content'}>
+        {/* Assaf Sport: its name and colours across the top of every page, so the shops can't be confused. */}
+        {assaf && (
+          <div className="assaf-band" role="note">
+            <img src={ASSAF_LOGO} alt="" />
+            <strong>ASSAF SPORT</strong>
+            <span lang="ar" dir="rtl">عساف سبورت</span>
+          </div>
+        )}
         {/* The till stays open in the background so a sale in progress is kept while checking stock. */}
         <div className="page-keep" hidden={page !== 'sell'}>
           <Sell active={page === 'sell'} />

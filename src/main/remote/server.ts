@@ -16,6 +16,8 @@ import { AppError, invalid } from '../services/errors.ts';
 import { getInternal, getSettings, setInternal } from '../services/settings.ts';
 import { sessionLevel } from '../services/access.ts';
 import { encodeQr } from '../../shared/qr.ts';
+import { STORES } from '../../shared/stores.ts';
+import { storeOf } from '../services/stores.ts';
 import { PHONE_METHODS, type PairingInfo, type RemoteDevice, type RemoteStatus } from '../../shared/phone.ts';
 import type { ApiResult, Session } from '../../shared/types.ts';
 import { makeSelfSigned, type TlsIdentity } from './cert.ts';
@@ -104,7 +106,8 @@ export class RemoteServer {
   }
 
   private config(): Config {
-    return { ...DEFAULT, ...(getInternal<Partial<Config>>(this.db, 'remote') ?? {}) };
+    // Each shop has its own port, so both shops' phones can work at once.
+    return { ...DEFAULT, port: STORES[storeOf(this.db)].phonePort, ...(getInternal<Partial<Config>>(this.db, 'remote') ?? {}) };
   }
 
   /**
