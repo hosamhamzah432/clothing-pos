@@ -154,6 +154,7 @@ export function PrinterTab({ canConfigure, canTest }: { canConfigure: boolean; c
           )}
         </div>
         {p.drawerPort === '' && p.transport === 'none' && <p className="form-error">{t('prn.drawerNeedsPrinter')}</p>}
+        {status.store === 'assaf' && p.drawerMode !== 'never' && <p className="callout callout-warn">{t('st2.sharedDrawer')}</p>}
       </fieldset>
 
       <div className="form-actions">

@@ -67,10 +67,14 @@ export function AppProvider({ initial, children }: { initial: AppStatus; childre
   const digits = status.settings.region.digits;
 
   useEffect(() => applyDocumentLanguage(language), [language]);
-  useEffect(
-    () => applyTheme(status.settings.appearance.themeId, status.settings.appearance.accent),
-    [status.settings.appearance.themeId, status.settings.appearance.accent],
-  );
+  // Assaf Sport always wears its own colours; Hosam Fashion uses the theme chosen in Settings.
+  const assaf = status.store === 'assaf';
+  useEffect(() => {
+    if (assaf) applyTheme('assaf', null);
+    else applyTheme(status.settings.appearance.themeId === 'assaf' ? 'selvedge' : status.settings.appearance.themeId, status.settings.appearance.accent);
+    document.documentElement.dataset.store = status.store;
+    document.title = `${assaf ? 'Assaf Sport · عساف سبورت' : status.settings.store.name || 'Hosam Fashion'} — Clothing POS`;
+  }, [assaf, status.store, status.settings.appearance.themeId, status.settings.appearance.accent, status.settings.store.name]);
 
   const t = useCallback(
     (key: MessageKey, vars?: Record<string, string | number>) => translate(language, key, vars, digits),

@@ -4,6 +4,7 @@ import { CodePad } from '../components/CodePad.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { callRaw } from '../api.ts';
 import { Modal } from '../components/Modal.tsx';
+import { AssafButton } from './stores.tsx';
 import { CodeInput, Field } from '../components/Field.tsx';
 
 export function StoreMark({ size = 'lg' }: { size?: 'lg' | 'sm' }) {
@@ -73,6 +74,9 @@ export function Login() {
             }}
           />
           <button type="button" className="link-btn login-forgot" onClick={() => setForgot(true)}>{t('login.forgot')}</button>
+          <div className="gate-other">
+            <AssafButton variant="gate" />
+          </div>
         </div>
       </main>
       {forgot && <ForgotUsername onClose={() => setForgot(false)} />}

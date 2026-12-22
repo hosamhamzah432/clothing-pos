@@ -11,6 +11,8 @@ interface Props {
   allowText?: boolean;
   /** Put the cursor in the username box when shown (default). */
   autoFocus?: boolean;
+  /** Filled in to start with (Assaf Sport's owner is "owner"). */
+  defaultUsername?: string;
 }
 
 const MAX = 100;
@@ -21,16 +23,19 @@ const western = (s: string) => s.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥
  * Username and PIN. The PIN is never shown; it can be typed on the keyboard or tapped on the pad.
  * Used to sign in, to approve something and to credit a sale to a sales rep.
  */
-export function CodePad({ onSubmit, submitLabel, disabled, allowText = false, autoFocus = true }: Props) {
+export function CodePad({ onSubmit, submitLabel, disabled, allowText = false, autoFocus = true, defaultUsername = '' }: Props) {
   const { t, num } = useApp();
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(defaultUsername);
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const userRef = useRef<HTMLInputElement>(null);
   const codeRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (autoFocus) userRef.current?.focus();
+    if (!autoFocus) return;
+    // With the username already filled in, the PIN is next.
+    (defaultUsername ? codeRef : userRef).current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoFocus]);
 
   const clean = useCallback((v: string) => {

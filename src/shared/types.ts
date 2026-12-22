@@ -125,6 +125,8 @@ export interface AppStatus {
   logoDataUrl: string | null;
   privacyPct: number | null;
   version: string;
+  /** Which shop is open: Hosam Fashion or Assaf Sport. */
+  store: import('./stores.ts').StoreId;
 }
 
 export interface ApiErrorShape {

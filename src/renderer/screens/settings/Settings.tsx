@@ -33,7 +33,7 @@ const TABS: { id: Tab; label: MessageKey; actions: ActionKey[] }[] = [
 ];
 
 export function Settings() {
-  const { t, run } = useApp();
+  const { t, run, status } = useApp();
   const [levels, setLevels] = useState<Record<string, Level> | null>(null);
   const [tab, setTab] = useState<Tab | null>(null);
 
@@ -42,7 +42,8 @@ export function Settings() {
   }, [run]);
 
   if (!levels) return <section className="page"><p className="muted">{t('common.loading')}</p></section>;
-  const visible = TABS.filter((x) => x.actions.some((a) => levels[a] && levels[a] !== 'denied'));
+  // The summary account is Hosam Fashion's only.
+  const visible = TABS.filter((x) => (x.id !== 'special' || status.store === 'hosam') && x.actions.some((a) => levels[a] && levels[a] !== 'denied'));
   const current = visible.find((x) => x.id === tab) ?? visible[0];
 
   if (!current) {

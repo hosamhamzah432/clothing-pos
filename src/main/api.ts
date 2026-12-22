@@ -30,6 +30,8 @@ import {
 import { addToStorage, adjustStock, bringIntoStore, listMovements, receiveStock, setStorageQty } from './services/stock.ts';
 import { addPayroll, deletePayroll, listPayroll, payrollPeople } from './services/payroll.ts';
 import { itemDetails, itemsSold, listReceipts } from './services/history.ts';
+import { checkOwnerCode, counterUserId, setupCounterStore, storeOf } from './services/stores.ts';
+import type { StoreId } from '../shared/stores.ts';
 import { nextInternalBarcode } from './services/barcodes.ts';
 import { applyCount, cancelCount, getCount, listCounts, scanCount, setCounted, startCount } from './services/counts.ts';
 import { closeShift, currentShift, listShifts, openShift, recordCashMovement, requireOpenShift, shiftReport } from './services/shifts.ts';
@@ -86,7 +88,8 @@ export interface Platform {
   readLogoDataUrl(): string | null;
   chooseLogo(): Promise<string | null>;
   removeLogo(): void;
-  /** Shows the system print dialog for an HTML page (barcode labels). */
+  /** Assaf Sport's first run: puts its logo (black and white, for receipts and labels) in its data folder. */
+  installBrandLogo?(): void;
   /** Prints a page. With a printer name it goes straight there at the given page size (mm); without, Windows asks. */
   /** Labels straight to a label printer (TSPL), each label its own HTML page. */
   printLabelsDirect(printer: string, labels: { html: string; copies: number }[], opts: { widthMm: number; heightMm: number; gapMm: number; flip: boolean }): Promise<void>;
@@ -126,6 +129,8 @@ type Handler<M extends ApiMethod> = (args: ApiArgs<M>) => ApiReturn<M> | Promise
 
 export class Api {
   private session: Session | null = null;
+  /** Which shop this database is; decided once, when the Api is made. */
+  private readonly store: StoreId;
   /** Approvals given at the till (e.g. for a discount), used when the sale is completed. */
   private approvals = new Map<string, { sessionId: number; approverId: number; actions: Set<ActionKey>; scope: string; expires: number }>();
   private lastActivity = 0;
@@ -143,6 +148,7 @@ export class Api {
     this.now = opts.now ?? Date.now;
     this.device = opts.device ?? 'till';
     this.auth = new Auth(db, { now: this.now, device: this.device });
+    this.store = storeOf(db);
     this.backups = new BackupManager(db, platform.backupHost, this.now);
 
     const db_ = db;
@@ -153,7 +159,25 @@ export class Api {
         return this.status();
       },
       'setup.run': (a) => {
+        if (this.store !== 'hosam') throw new AppError('denied', 'Use this shop’s own setup.');
         runSetup(db_, a);
+        return this.status();
+      },
+      'setup.counter': (a) => {
+        if (this.store !== 'assaf' || this.device !== 'till') throw new AppError('denied', 'You don’t have access to this.');
+        setupCounterStore(db_, { ...a, ownerCode: checkOwnerCode(a.ownerCode) });
+        this.platform.installBrandLogo?.();
+        this.session = this.auth.loginCounter(counterUserId(db_));
+        this.lastActivity = this.now();
+        return this.status();
+      },
+      'auth.counterLogin': () => {
+        // Only Assaf Sport's till opens without a sign-in; never a phone, never Hosam Fashion.
+        if (this.store !== 'assaf' || this.device !== 'till') throw new AppError('denied', 'You don’t have access to this.');
+        if (isSetupNeeded(db_)) throw new AppError('conflict', 'Finish setting up the store first.');
+        if (this.session) this.auth.logout(this.session);
+        this.session = this.auth.loginCounter(counterUserId(db_));
+        this.lastActivity = this.now();
         return this.status();
       },
       'auth.login': (a) => {
@@ -180,8 +204,7 @@ export class Api {
         return this.auth.phonePeople();
       },
       'auth.logout': () => {
-        if (this.session) this.auth.logout(this.session);
-        this.session = null;
+        this.signOut();
         return this.status();
       },
       'access.levels': (a) => {
@@ -197,6 +220,8 @@ export class Api {
         const key = a.key;
         if (!(key in SETTINGS_ACTION)) throw invalid('Unknown setting.');
         const actor = this.guard(SETTINGS_ACTION[key], a.approvalCode);
+        // Currency, digits and week start are the shop's settings, not just the language.
+        if (key === 'region' && this.store === 'assaf') this.guard('settings.store', a.approvalCode);
         return updateSettings(db_, actor, key, a.value as never);
       },
       'settings.chooseLogo': async (a) => {
@@ -353,6 +378,12 @@ export class Api {
           const changed = priceChanges(db_, id, a.product);
           if (changed.cost && canSeeCost) actor = { ...actor, ...this.approverOf('product.edit_cost', a.approvalCode) };
           if (changed.price) actor = { ...actor, ...this.approverOf('product.edit_price', a.approvalCode) };
+          // Switching a size/colour off is removing it.
+          const archived = (a.product?.variants ?? []).some((v) => {
+            if (!v?.id || v.isActive !== false) return false;
+            return db_.get<{ is_active: number }>('SELECT is_active FROM product_variants WHERE id = ?', v.id)?.is_active === 1;
+          });
+          if (archived) actor = { ...actor, ...this.approverOf('product.delete', a.approvalCode) };
         }
         return { id: saveProduct(db_, actor, id, a.product, { keepCost: !canSeeCost }) };
       },
@@ -496,6 +527,8 @@ export class Api {
       },
       'shift.list': (a) => {
         this.guard('shift.x_report', a.approvalCode);
+        // Past shifts are a report: at Assaf Sport's counter they need the owner PIN.
+        if (this.store === 'assaf') this.guard('report.view_sales_totals', a.approvalCode);
         return listShifts(db_);
       },
       'pos.products': (a) => {
@@ -744,6 +777,8 @@ export class Api {
       'history.itemsSold': (a) => this.buildItemsSold(a.range, Boolean(a.grouped), a.approvalCode),
       'inv.itemDetails': (a) => {
         this.guard('inventory.view');
+        // Its sales figures are a report: at Assaf Sport's counter they need the owner PIN.
+        if (this.store === 'assaf') this.guard('report.view_sales_totals', a.approvalCode);
         return itemDetails(db_, Number(a.productId), this.canSeeCost(), this.now());
       },
       'backup.status': () => {
@@ -984,18 +1019,23 @@ export class Api {
     const s = this.requireSession();
     const level = sessionLevel(this.db, s, 'sales.view_receipts');
     if (level === 'allowed') return null;
-    if (level === 'approval' && this.receiptsApprovedFor === s.id) return null;
-    if (level === 'approval' && (approvalCode || wantAll)) {
-      // Asks for a manager's username and PIN; once given, it holds until this person signs out.
+    const counter = s.roleKey === 'counter';
+    if (level === 'approval' && this.receiptsApprovedFor === s.id && (!counter || this.now() < this.receiptsApprovedUntil)) return null;
+    // At Assaf Sport's counter every sale is the counter's, so "your own receipts" would be all of them.
+    if (level === 'approval' && (approvalCode || wantAll || counter)) {
+      // Asks for a manager's (or the owner's) username and PIN; once given, it holds until sign-out, or 15 minutes at the counter.
       this.guard('sales.view_receipts', approvalCode);
       this.receiptsApprovedFor = s.id;
+      this.receiptsApprovedUntil = this.now() + 15 * 60_000;
       return null;
     }
+    if (counter) throw new AppError('denied', 'You don’t have access to this.');
     return s.userId;
   }
 
   /** The session a manager approved to see everyone's receipts. */
   private receiptsApprovedFor: number | null = null;
+  private receiptsApprovedUntil = 0;
 
   private buildItemsSold(range: unknown, grouped: boolean, approvalCode?: string | null) {
     const s = this.requireSession();
@@ -1191,6 +1231,20 @@ export class Api {
     return sessionLevel(this.db, s, 'product.edit_cost') !== 'denied' || sessionLevel(this.db, s, 'report.view_profit') === 'allowed';
   }
 
+  /** Ends whoever is signed in. Even if recording it fails, nobody stays signed in. */
+  signOut(): void {
+    const s = this.session;
+    this.session = null;
+    this.receiptsApprovedFor = null;
+    if (s) {
+      try {
+        this.auth.logout(s);
+      } catch {
+        /* the session is already gone from the till */
+      }
+    }
+  }
+
   status(): AppStatus {
     const session = this.session;
     return {
@@ -1200,12 +1254,17 @@ export class Api {
       logoDataUrl: this.platform.readLogoDataUrl(),
       privacyPct: session?.mode === 'privacy' ? privacyPct(this.db) : null,
       version: this.platform.version,
+      store: this.store,
     };
   }
 
   async call<M extends ApiMethod>(method: M, args: ApiArgs<M>): Promise<ApiResult<ApiReturn<M>>> {
     const handler = this.handlers[method] as Handler<M> | undefined;
     if (!handler) return { ok: false, error: { code: 'not_found', message: `Unknown request: ${String(method)}` } };
+    // Payroll and the summary account are Hosam Fashion's only.
+    if (this.store !== 'hosam' && /^(payroll|summary)\./.test(method)) {
+      return { ok: false, error: { code: 'denied', message: 'You don’t have access to this.' } };
+    }
     // The summary view reaches nothing but its own screen.
     if (this.session?.mode === 'privacy' && !SUMMARY_METHODS.has(method)) {
       return { ok: false, error: { code: 'denied', message: 'You don’t have access to this.' } };

@@ -15,6 +15,7 @@ import { PayDialog } from './PayDialog.tsx';
 import { ReceiptDialog } from './ReceiptDialog.tsx';
 import { ReturnDialog } from './ReturnDialog.tsx';
 import { RETURN_EVENT, takeReturnRequest } from './returnRequest.ts';
+import { setCartBusy } from './cartState.ts';
 import { ShiftMenu } from './ShiftMenu.tsx';
 
 type Dialog =
@@ -258,6 +259,12 @@ export function Checkout({ levels, shift, active, onShiftClosed }: { levels: Rec
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   });
+
+  // Tell the shop switch whether a sale is in progress.
+  useEffect(() => {
+    setCartBusy(cart.lines.length > 0 || dialog?.kind === 'pay');
+    return () => setCartBusy(false);
+  }, [cart.lines.length, dialog]);
 
   // An item saved without a price: ask for its price as soon as it lands in the cart.
   const askedPrice = useRef(new Set<string>());

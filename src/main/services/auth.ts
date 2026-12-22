@@ -200,6 +200,13 @@ export class Auth {
     return hits[0].username;
   }
 
+  /** Assaf Sport's counter: the till opens as this account without a username or PIN. */
+  loginCounter(userId: number): Session {
+    const user = this.db.get<UserAuthRow>(`${SELECT_AUTH} WHERE u.id = ? AND u.is_active = 1 AND r.is_admin = 0`, userId);
+    if (!user) throw new AppError('conflict', 'The counter account is missing or switched off.');
+    return this.startSession(user, 'normal');
+  }
+
   private startSession(user: UserAuthRow, mode: SessionMode): Session {
     return this.db.tx(() => {
       const { lastInsertRowid: sessionId } = this.db.run(

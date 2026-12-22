@@ -68,6 +68,8 @@ export interface ApiMethods {
     args: { storeName: string; storeNameAr: string; phone: string; language: Language; adminName: string; adminUsername?: string; adminCode: string };
     result: AppStatus;
   };
+  'setup.counter': { args: { storeName: string; storeNameAr: string; phone: string; language: Language; ownerCode: string }; result: AppStatus };
+  'auth.counterLogin': { args: void; result: AppStatus };
   'auth.login': { args: { username: string; code: string }; result: AppStatus };
   'auth.logout': { args: void; result: AppStatus };
   'auth.usernameFor': { args: { code: string }; result: { username: string } };
@@ -229,7 +231,7 @@ export interface ApiMethods {
     result: { receipt: Receipt; refunds: { refundNo: number; createdAt: string; totalFils: number; method: string; userName: string }[] };
   };
   'history.itemsSold': { args: WithApproval & { range: DateRange; grouped?: boolean }; result: ItemsSold };
-  'inv.itemDetails': { args: { productId: number }; result: ItemDetails };
+  'inv.itemDetails': { args: WithApproval & { productId: number }; result: ItemDetails };
   'report.export': {
     args: WithApproval & {
       kind: 'sales' | 'stock' | 'checks' | 'items';

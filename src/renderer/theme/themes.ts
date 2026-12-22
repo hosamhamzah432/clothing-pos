@@ -2,6 +2,8 @@
 export interface Theme {
   id: string;
   dark: boolean;
+  /** A shop's own brand theme: not offered in the theme picker, always used by that shop. */
+  storeOnly?: boolean;
   tokens: Record<string, string>;
 }
 
@@ -12,6 +14,29 @@ const base = {
 };
 
 export const THEMES: Theme[] = [
+  {
+    // Assaf Sport: the deep green and gold of its logo.
+    id: 'assaf',
+    dark: false,
+    storeOnly: true,
+    tokens: {
+      ...base,
+      '--bg': '#F1F6F5',
+      '--surface': '#FFFFFF',
+      '--surface-2': '#E4EEEC',
+      '--ink': '#0C2524',
+      '--ink-2': '#2C4846',
+      '--muted': '#587170',
+      '--line': '#D0DEDC',
+      '--accent': '#005859',
+      '--accent-ink': '#FFFFFF',
+      '--rail': '#004443',
+      '--rail-ink': '#FFFFFF',
+      '--rail-muted': '#A6C8C5',
+      '--selvedge': '#FDCD01',
+      '--brand-gold': '#FDCD01',
+    },
+  },
   {
     id: 'selvedge',
     dark: false,
@@ -117,7 +142,8 @@ export const THEMES: Theme[] = [
 ];
 
 export function findTheme(id: string): Theme {
-  return THEMES.find((t) => t.id === id) ?? THEMES[0];
+  // Never falls back to a shop's own brand theme.
+  return THEMES.find((t) => t.id === id) ?? THEMES.find((t) => t.id === 'selvedge')!;
 }
 
 export function applyTheme(themeId: string, accent: string | null): void {

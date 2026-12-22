@@ -11,13 +11,15 @@ interface Props {
 }
 
 export function ApprovalDialog({ actionLabel, onSubmit, onCancel }: Props) {
-  const { t, errorText } = useApp();
+  const { t, errorText, status } = useApp();
+  const assaf = status.store === 'assaf';
   const [error, setError] = useState<string | null>(null);
   return (
     <Modal title={t('approval.title')} onClose={onCancel} size="sm">
-      <p className="muted">{t('approval.body', { action: actionLabel })}</p>
+      <p className="muted">{assaf ? t('st2.approvalBody', { action: actionLabel }) : t('approval.body', { action: actionLabel })}</p>
       {error && <p className="form-error" role="alert">{error}</p>}
       <CodePad
+        defaultUsername={assaf ? 'owner' : ''}
         submitLabel={t('approval.approve')}
         onSubmit={async (username, pin) => {
           // An approval is the approver's username and PIN together.

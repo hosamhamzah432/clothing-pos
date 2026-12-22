@@ -40,7 +40,7 @@ export function AppearanceTab() {
       <div className="panel">
         <header className="panel-head"><h2>{t('appearance.theme')}</h2></header>
         <div className="theme-grid">
-          {THEMES.map((th) => (
+          {THEMES.filter((th) => !th.storeOnly).map((th) => (
             <button
               key={th.id}
               type="button"

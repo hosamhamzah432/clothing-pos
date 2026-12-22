@@ -14,3 +14,8 @@ export function takeReturnRequest(): number | null {
   pending = null;
   return n;
 }
+
+/** Forgets a waiting return (switching shop: receipt numbers belong to one shop). */
+export function clearReturnRequest(): void {
+  pending = null;
+}
