@@ -783,3 +783,6 @@ html[data-store='assaf'] .kpi-hero .kpi-value { color: #FFFFFF; }
 html[data-store='assaf'] .tab.on { box-shadow: inset 0 -3px 0 #FDCD01; }
 html[data-store='assaf'] .rail-item.on { box-shadow: inset 3px 0 0 #FDCD01; }
 html[dir='rtl'][data-store='assaf'] .rail-item.on { box-shadow: inset -3px 0 0 #FDCD01; }
+
+/* Dialogs keep their own text colour wherever they are opened (e.g. from the dark side bar). */
+.modal { color: var(--ink); }

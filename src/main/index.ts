@@ -41,6 +41,7 @@ function backupHost(store: StoreId, dir: string, close: () => void): BackupHost 
     dataDir: dir,
     // In Documents, where the owner can find them (and copy them by hand if they like). Each shop has its own folder.
     backupsDir: path.join(app.getPath('documents'), STORES[store].backups),
+    otherBackupsDirs: Object.values(STORES).filter((x) => x.id !== store).map((x) => path.join(app.getPath('documents'), x.backups)),
     tmpDir: path.join(app.getPath('userData'), 'tmp'),
     appVersion: app.getVersion(),
     inspectDatabase(file) {
@@ -260,10 +261,25 @@ interface Shop {
 }
 
 /** Opens one shop: its own database, phone access and backups. The two never share anything. */
+/** Every open shop, so a restore (which restarts the app) can close them all first. */
+const openShops = new Map<StoreId, Shop>();
+
+function closeAllShops(): void {
+  for (const s of openShops.values()) {
+    void s.remote.stop();
+    s.close();
+  }
+}
+
 function openShop(id: StoreId): Shop {
   const dir = dataDir(id);
   const opened = openDatabase(dir);
-  claimStore(opened.db, id);
+  try {
+    claimStore(opened.db, id);
+  } catch (err) {
+    opened.raw.close();
+    throw err;
+  }
   let closed = false;
   const close = () => {
     if (closed) return;
@@ -280,7 +296,12 @@ function openShop(id: StoreId): Shop {
       /* already closed */
     }
   };
-  const platform = createPlatform(id, dir, close);
+  // A restore restarts the app, so every shop is closed properly first, not just this one.
+  const platform = createPlatform(id, dir, () => {
+    for (const other of openShops.values()) if (other.id !== id) other.api.autoBackup('quit');
+    closeAllShops();
+    close();
+  });
   // Phones: each paired phone gets its own sign-in (a separate API instance on the same data), read-only.
   const remote = new RemoteServer({
     db: opened.db,
@@ -293,7 +314,7 @@ function openShop(id: StoreId): Shop {
 }
 
 app.whenReady().then(() => {
-  const shops = new Map<StoreId, Shop>();
+  const shops = openShops;
   const shop = (id: StoreId): Shop => {
     let s = shops.get(id);
     if (!s) {
@@ -304,12 +325,19 @@ app.whenReady().then(() => {
   };
   try {
     shop('hosam');
-    // Assaf Sport is opened too once it has been set up, so its phones and backups keep working.
-    if (fs.existsSync(path.join(app.getPath('userData'), STORES.assaf.folder, 'pos.db'))) shop('assaf');
   } catch (err) {
     dialog.showErrorBox('Clothing POS could not open its data', String(err instanceof Error ? err.message : err));
     app.quit();
     return;
+  }
+  // Assaf Sport is opened too once it has been set up, so its phones and backups keep working.
+  // A problem with its data never stops Hosam Fashion from opening.
+  if (fs.existsSync(path.join(app.getPath('userData'), STORES.assaf.folder, 'pos.db'))) {
+    try {
+      shop('assaf');
+    } catch (err) {
+      dialog.showErrorBox('Assaf Sport could not open its data', String(err instanceof Error ? err.message : err));
+    }
   }
   // The shop the till window is showing. It always starts on Hosam Fashion's sign-in.
   let active: StoreId = 'hosam';
@@ -332,8 +360,10 @@ app.whenReady().then(() => {
     try {
       const next = shop(to);
       if (to !== active) {
-        await shop(active).api.call('auth.logout', undefined);
+        // Route to the new shop straight away, and make sure nobody stays signed in to the one being left.
+        const left = shop(active);
         active = to;
+        left.api.signOut();
       }
       mainWindow?.setTitle(`${STORES[to].nameEn} — Clothing POS`);
       return { ok: true, data: next.api.status() };
@@ -353,11 +383,8 @@ app.whenReady().then(() => {
   });
 
   app.on('before-quit', () => {
-    for (const s of shops.values()) {
-      void s.remote.stop();
-      s.api.autoBackup('quit');
-      s.close();
-    }
+    for (const s of shops.values()) s.api.autoBackup('quit');
+    closeAllShops();
   });
 });
 

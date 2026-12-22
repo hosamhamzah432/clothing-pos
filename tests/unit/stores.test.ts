@@ -100,3 +100,35 @@ test('a phone never opens the counter, and the owner PIN must be digits', async 
   const bad = await new Api(db2, fakePlatform).call('setup.counter', { ...ASSAF, ownerCode: 'abc' });
   assert.equal(!bad.ok && bad.error.code, 'invalid_input');
 });
+
+test('at the counter, receipts, past shifts, item sales, discounts and shop settings need the owner PIN', async () => {
+  const { api } = await assaf();
+  const { id } = await ok(api.call('inv.saveProduct', { id: null, product: { nameEn: 'Cap', variants: [{ id: null, size: '', color: '', barcode: '', costFils: 0, priceFils: 5000, reorderLevel: 0, openingQty: 3 }] } as never }));
+  const levels = await ok(api.call('access.levels', { actions: ['sale.discount_line', 'sale.discount_cart', 'storage.manage', 'settings.language'] }));
+  assert.ok(Object.values(levels).every((l) => l === 'approval'));
+  for (const [m, a] of [
+    ['history.receipts', { range: RANGE }],
+    ['shift.list', {}],
+    ['inv.itemDetails', { productId: id }],
+  ] as const) {
+    const r = await api.call(m as 'shift.list', a as never);
+    assert.equal(!r.ok && r.error.code, 'approval_required', m);
+  }
+  const list = await ok(api.call('history.receipts', { range: RANGE, approvalCode: 'owner:4321' }));
+  assert.equal(list.all, true);
+  await ok(api.call('history.receipts', { range: RANGE }));
+  const status = await ok(api.call('app.status', undefined));
+  const region = await api.call('settings.update', { key: 'region', value: { ...status.settings.region, currency: 'USD' } as never });
+  assert.ok(!region.ok, 'the shop’s currency needs the owner');
+  // Switching a size off through editing is removing it.
+  const product = (await ok(api.call('inv.product', { id }))).product;
+  const off = await api.call('inv.saveProduct', { id, product: { ...product, variants: product.variants.map((v) => ({ ...v, isActive: false })) } as never });
+  assert.equal(!off.ok && off.error.code, 'approval_required');
+});
+
+test('signing out always ends the session, even if recording it fails', async () => {
+  const { api, db } = await assaf();
+  db.exec('CREATE TRIGGER no_end BEFORE UPDATE ON sessions BEGIN SELECT RAISE(ABORT, "disk trouble"); END;');
+  api.signOut();
+  assert.equal((await ok(api.call('app.status', undefined))).session, null);
+});

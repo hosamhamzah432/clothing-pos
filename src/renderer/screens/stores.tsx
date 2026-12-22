@@ -6,7 +6,8 @@ import { CodePad } from '../components/CodePad.tsx';
 import { Field } from '../components/Field.tsx';
 import { Icon } from '../components/Icon.tsx';
 import { Modal } from '../components/Modal.tsx';
-import { cartBusy } from './sell/cartState.ts';
+import { cartBusy, setCartBusy } from './sell/cartState.ts';
+import { clearReturnRequest } from './sell/returnRequest.ts';
 
 export const ASSAF_LOGO = './assaf-logo.png';
 
@@ -18,6 +19,9 @@ export function useStoreSwitch() {
 
   const go = async (to: StoreId) => {
     setBusy(true);
+    // Nothing waiting at one shop's till is carried to the other.
+    clearReturnRequest();
+    setCartBusy(false);
     try {
       const r = await switchStore(to);
       if (!r.ok) return toast(errorText(r.error), 'error');
@@ -119,7 +123,7 @@ export function AssafGate() {
       <main className="gate-panel">
         <div className="login-card">
           <div className="login-head">
-            <h1>Assaf Sport</h1>
+            <h1>{language === 'ar' ? 'عساف سبورت' : 'Assaf Sport'}</h1>
             <button type="button" className="btn btn-ghost" onClick={() => setLanguage(language === 'ar' ? 'en' : 'ar')}>
               <Icon name="globe" size={18} />
               {t('nav.switchLanguage')}

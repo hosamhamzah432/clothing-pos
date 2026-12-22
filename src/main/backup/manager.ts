@@ -36,6 +36,8 @@ export interface BackupHost {
   backupsDir: string;
   tmpDir: string;
   appVersion: string;
+  /** Other shops' backup folders, which this shop must never use as its drive. */
+  otherBackupsDirs?: string[];
   /** Opens a database file read-only and reports whether it is sound and its schema version. */
   inspectDatabase(file: string): { ok: boolean; schema: number; hasSettings: boolean; otherStore?: boolean };
   /** Replaces the live database (and logo) with these and restarts the app. */
@@ -258,6 +260,9 @@ export class BackupManager {
       keepLocal: keep(input.keepLocal, c.keepLocal),
       keepExternal: keep(input.keepExternal, c.keepExternal),
     };
+    if (next.externalDir && (this.host.otherBackupsDirs ?? []).some((d) => sameFolder(next.externalDir!, d))) {
+      throw new AppError('invalid_input', 'That folder holds the other shop’s backups. Choose a different folder or drive.');
+    }
     if (next.externalDir && sameFolder(next.externalDir, this.host.backupsDir)) {
       throw invalid('Choose a folder on another drive, not the one on this computer.');
     }

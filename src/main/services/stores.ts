@@ -29,10 +29,11 @@ export function storeOf(db: Db): StoreId {
  * owner's PIN (approval). Payroll and the summary account belong to Hosam Fashion only.
  */
 const COUNTER_ALLOWED = new Set<ActionKey>([
-  'sale.create', 'sale.hold', 'sale.quick_button', 'sale.attach_customer', 'sale.void_line', 'sale.discount_line', 'sale.discount_cart',
+  // Discounts are price changes, so they need the owner PIN too.
+  'sale.create', 'sale.hold', 'sale.quick_button', 'sale.attach_customer', 'sale.void_line',
   'sale.reprint_receipt', 'cash.pay_in', 'shift.open', 'shift.x_report', 'shift.close_z',
-  'inventory.view', 'storage.manage', 'category.manage', 'product.create', 'product.edit', 'stock.receive', 'stock.count_start',
-  'barcode.print_labels', 'inventory.export', 'expense.create', 'settings.language', 'hardware.test_print',
+  'inventory.view', 'category.manage', 'product.create', 'product.edit', 'stock.receive', 'stock.count_start',
+  'barcode.print_labels', 'inventory.export', 'expense.create', 'hardware.test_print',
 ]);
 
 export function counterLevel(action: ActionKey): Level {
@@ -51,6 +52,11 @@ export interface CounterSetupInput {
 
 /** First run of Assaf Sport: the shop, its owner (username "owner"), and the counter account the till opens as. */
 export function setupCounterStore(db: Db, input: CounterSetupInput): void {
+  // All or nothing: a half-finished setup would leave a shop with no counter account.
+  db.tx(() => setupCounterStoreInner(db, input));
+}
+
+function setupCounterStoreInner(db: Db, input: CounterSetupInput): void {
   runSetup(db, {
     storeName: String(input.storeName ?? '').trim() || STORES.assaf.nameEn,
     storeNameAr: String(input.storeNameAr ?? '').trim() || STORES.assaf.nameAr,

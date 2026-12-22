@@ -142,7 +142,8 @@ export const THEMES: Theme[] = [
 ];
 
 export function findTheme(id: string): Theme {
-  return THEMES.find((t) => t.id === id) ?? THEMES[0];
+  // Never falls back to a shop's own brand theme.
+  return THEMES.find((t) => t.id === id) ?? THEMES.find((t) => t.id === 'selvedge')!;
 }
 
 export function applyTheme(themeId: string, accent: string | null): void {

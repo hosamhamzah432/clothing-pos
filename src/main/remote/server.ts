@@ -34,7 +34,7 @@ interface Config {
 
 const DEFAULT: Config = { enabled: false, port: 8443 };
 const PAIR_MS = 10 * 60_000;
-const COOKIE = 'hfpos_device';
+
 const MAX_BODY = 64 * 1024;
 /** Wrong codes from all phones together before phone sign-in pauses. */
 const REMOTE_FAILS = 20;
@@ -183,6 +183,12 @@ export class RemoteServer {
     this.pairings.clear();
   }
 
+  /** Each shop's pairing cookie has its own name, so one phone can be paired with both shops. */
+  private get cookie(): string {
+    const store = storeOf(this.db);
+    return store === 'hosam' ? 'hfpos_device' : `hfpos_device_${store}`;
+  }
+
   /** The port actually listened on (tests use port 0 to get a free one). */
   get port(): number {
     return this.runningPort;
@@ -212,6 +218,9 @@ export class RemoteServer {
     const c = this.config();
     const port = input.port === undefined ? c.port : Number(input.port);
     if (!Number.isInteger(port) || ((port < 1024 || port > 65535) && port !== 0)) throw invalid('Choose a port between 1024 and 65535.');
+    // The other shop's phones use their own port.
+    const mine = storeOf(this.db);
+    if (Object.values(STORES).some((x) => x.id !== mine && x.phonePort === port)) throw invalid('That port belongs to the other shop. Choose another.');
     const next: Config = { enabled: input.enabled ?? c.enabled, port };
     setInternal(this.db, 'remote', next);
     this.pairings.clear();
@@ -274,9 +283,9 @@ export class RemoteServer {
   }
 
   private device(req: IncomingMessage): number | null {
-    const raw = (req.headers.cookie ?? '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${COOKIE}=`));
+    const raw = (req.headers.cookie ?? '').split(';').map((c) => c.trim()).find((c) => c.startsWith(`${this.cookie}=`));
     if (!raw) return null;
-    const [idPart, secret] = raw.slice(COOKIE.length + 1).split('.');
+    const [idPart, secret] = raw.slice(this.cookie.length + 1).split('.');
     const id = Number(idPart);
     if (!Number.isSafeInteger(id) || !secret || secret.length > 100) return null;
     const row = this.db.get<{ token_hash: string }>('SELECT token_hash FROM remote_devices WHERE id = ? AND revoked_at IS NULL', id);
@@ -311,7 +320,7 @@ export class RemoteServer {
     const { lastInsertRowid } = this.db.run('INSERT INTO remote_devices (name, token_hash) VALUES (?, ?)', kind, sha256(secret));
     audit(this.db, { userId: null, device: 'remote' }, { action: 'remote.paired', entity: 'remote_device', entityId: lastInsertRowid, after: { name: kind } });
     this.headers(res, {
-      'Set-Cookie': `${COOKIE}=${lastInsertRowid}.${secret}; Path=/; Max-Age=34560000; Secure; HttpOnly; SameSite=Strict`,
+      'Set-Cookie': `${this.cookie}=${lastInsertRowid}.${secret}; Path=/; Max-Age=34560000; Secure; HttpOnly; SameSite=Strict`,
       Location: '/',
       'Cache-Control': 'no-store',
     });

@@ -231,7 +231,7 @@ export interface ApiMethods {
     result: { receipt: Receipt; refunds: { refundNo: number; createdAt: string; totalFils: number; method: string; userName: string }[] };
   };
   'history.itemsSold': { args: WithApproval & { range: DateRange; grouped?: boolean }; result: ItemsSold };
-  'inv.itemDetails': { args: { productId: number }; result: ItemDetails };
+  'inv.itemDetails': { args: WithApproval & { productId: number }; result: ItemDetails };
   'report.export': {
     args: WithApproval & {
       kind: 'sales' | 'stock' | 'checks' | 'items';
